@@ -5,7 +5,9 @@ import {
 } from 'lucide-react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { uploadMedia } from '../../lib/storageHelper';
+import { uploadMedia, deleteImageHelper } from '../../lib/storageHelper';
+import { SafeImage } from '../SafeImage';
+import { ProductImage } from '../ProductImage';
 import { safeAddDoc, safeUpdateDoc, cleanFirestoreData } from '../../lib/firestoreUtils';
 
 export interface HomepageSectionEntity {
@@ -121,9 +123,9 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
     try {
       const res = await uploadMedia(file, (percent) => {
         setUploadProgress(percent);
-      });
+      }, { folder: 'banners' });
       setBannerUrl(res.url);
-      showToast("SUCCESS: Row display banner uploaded.");
+      showToast("SUCCESS: Row display banner uploaded to Cloudflare R2.");
     } catch (err: any) {
       console.error(err);
       showToast(`Error: ${err?.message || err}`);
@@ -152,7 +154,11 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
 
     try {
       if (editingSection) {
+        const prevBannerUrl = editingSection.bannerUrl || '';
         await safeUpdateDoc(doc(db, 'homepage_sections', editingSection.id), payload);
+        if (prevBannerUrl && prevBannerUrl !== payload.bannerUrl) {
+          await deleteImageHelper(prevBannerUrl);
+        }
         showToast("SUCCESS: Showcase section modified successfully.");
       } else {
         await safeAddDoc(collection(db, 'homepage_sections'), {
@@ -173,8 +179,12 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
     if (!window.confirm(`Are you sure you want to delete the home display group "${name}"?`)) {
       return;
     }
+    const targetSec = sections.find(s => s.id === id);
     try {
       await deleteDoc(doc(db, 'homepage_sections', id));
+      if (targetSec?.bannerUrl) {
+        await deleteImageHelper(targetSec.bannerUrl);
+      }
       showToast("SUCCESS: Showcase row deleted.");
     } catch (err: any) {
       console.error(err);
@@ -224,13 +234,13 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
   return (
     <div className="space-y-6">
       {/* Module Hub Header */}
-      <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-48 h-48 bg-[#00F0FF]/15 rounded-full blur-3xl -mr-12 -mt-12"></div>
-        <span className="px-3 py-1 bg-[#00F0FF]/15 text-[#00F0FF] text-[9px] font-black uppercase tracking-widest rounded-full border border-[#00F0FF]/10 select-none">
+      <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
+        <div className="absolute top-0 ltr:right-0 rtl:left-0 w-48 h-48 bg-[#00F0FF]/15 rounded-full blur-3xl ltr:-mr-12 rtl:-ml-12 -mt-12 pointer-events-none"></div>
+        <span className="inline-block px-3 py-1 bg-[#00F0FF]/15 text-[#00F0FF] text-[9px] font-black uppercase tracking-widest rounded-full border border-[#00F0FF]/10 select-none">
           HOMEPAGE DYNAMIC SHOWCASE ROW MANAGER
         </span>
-        <div className="flex justify-between items-start gap-4">
-          <div>
+        <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+          <div className="min-w-0">
             <h2 className="text-xl font-black uppercase tracking-tighter text-white">Homepage Showcase Sections</h2>
             <p className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider leading-relaxed max-w-2xl mt-1">
               Create, translate, sequence, and customize dynamic grids of product categories. Assign banners, drag products inside them and control layout flow dynamically.
@@ -238,7 +248,7 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
           </div>
           <button
             onClick={openCreate}
-            className="px-5 py-3.5 bg-[#00F0FF] hover:bg-[#00F0FF]/80 text-black text-xs font-black uppercase tracking-widest rounded-xl transition-all shadow-[0_0_15px_rgba(0,240,255,0.3)] cursor-pointer shrink-0"
+            className="w-full sm:w-auto justify-center px-5 py-3.5 bg-[#00F0FF] hover:bg-[#00F0FF]/80 text-black text-xs font-black uppercase tracking-widest rounded-xl transition-all shadow-[0_0_15px_rgba(0,240,255,0.3)] cursor-pointer shrink-0 flex items-center"
           >
             + Create New Section
           </button>
@@ -253,8 +263,8 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
           </p>
         </div>
       ) : sections.length === 0 ? (
-        <div className="p-16 text-center bg-[#151619] border border-dashed border-white/10 rounded-[2rem] space-y-4">
-          <Grid className="text-gray-650 mx-auto" size={48} />
+        <div className="p-10 sm:p-16 text-center bg-[#151619] border border-dashed border-white/10 rounded-2xl sm:rounded-[2rem] space-y-4">
+          <Grid className="text-gray-500 mx-auto" size={48} />
           <h3 className="text-xs font-black uppercase tracking-widest text-gray-400">
             NO DYNAMIC SHOWS REGISTERED ON SITE
           </h3>
@@ -274,7 +284,7 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
               <div className="flex flex-col sm:flex-row items-center gap-5 w-full md:w-2/3">
                 {sec.bannerUrl ? (
                   <div className="w-full sm:w-32 h-20 rounded-2xl overflow-hidden border border-white/10 shrink-0 bg-black/40">
-                    <img src={sec.bannerUrl} alt="Showcase Banner" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                    <SafeImage src={sec.bannerUrl} alt="Showcase Banner" className="w-full h-full object-cover" compact />
                   </div>
                 ) : (
                   <div className="w-full sm:w-32 h-20 bg-black/50 border border-white/5 rounded-2xl flex flex-col items-center justify-center text-center p-2 shrink-0">
@@ -283,7 +293,7 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
                   </div>
                 )}
 
-                <div className="space-y-1 text-center sm:text-left overflow-hidden">
+                <div className="space-y-1 text-center sm:text-start min-w-0 overflow-hidden">
                   <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                     <h3 className="text-sm font-black uppercase tracking-tight text-white truncate max-w-xs">{sec.titleEn}</h3>
                     {sec.titleAr && (
@@ -300,7 +310,7 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
                     <Grid size={10} /> Products Attached: {sec.assignedProductIds?.length || 0}
                   </p>
                   {sec.assignedProductIds && sec.assignedProductIds.length > 0 && (
-                    <p className="text-[9px] text-gray-500 truncate text-left">
+                    <p className="text-[9px] text-gray-500 truncate text-center sm:text-start">
                       Assigned IDs: {sec.assignedProductIds.join(', ')}
                     </p>
                   )}
@@ -361,11 +371,12 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
 
       {/* PopUp Form Overlay */}
       {isFormOpen && (
-        <div className="fixed inset-0 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
-          <div className="bg-[#0B0B0F] border border-white/10 rounded-[2.5rem] p-6 sm:p-8 max-w-2xl w-full space-y-6 max-h-[90vh] overflow-y-auto shadow-2xl relative">
+        <div className="fixed inset-0 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto animate-fade-in">
+          <div className="bg-[#0B0B0F] border border-white/10 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-8 max-w-2xl w-full space-y-6 max-h-[92dvh] overflow-y-auto shadow-2xl relative">
             <button
               onClick={() => setIsFormOpen(false)}
-              className="absolute top-6 right-6 p-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white rounded-xl transition-colors cursor-pointer"
+              aria-label="Close section modal"
+              className="absolute top-5 sm:top-6 end-4 sm:end-6 p-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white rounded-xl transition-colors cursor-pointer"
             >
               <X size={16} />
             </button>
@@ -389,17 +400,18 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
                     placeholder="E.g. BEST RPG SPECIALS"
                     value={titleEn}
                     onChange={e => setTitleEn(e.target.value)}
-                    className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white placeholder-gray-650 focus:outline-none focus:border-[#00F0FF]"
+                    className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#00F0FF]"
                   />
                 </div>
                 <div className="space-y-1">
                   <label className="text-[9px] font-black uppercase tracking-wider text-gray-400 font-mono">Arabic Localized Row Title</label>
                   <input
                     type="text"
+                    dir="rtl"
                     placeholder="E.g. أفضل عروض الآر بي جي"
                     value={titleAr}
                     onChange={e => setTitleAr(e.target.value)}
-                    className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white text-right placeholder-gray-650 focus:outline-none focus:border-[#00F0FF]"
+                    className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white text-end placeholder-gray-500 focus:outline-none focus:border-[#00F0FF]"
                   />
                 </div>
               </div>
@@ -409,12 +421,12 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
                 <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block font-mono">Showcase Decorative Row Banner Image</span>
                 {bannerUrl ? (
                   <div className="relative group/banner rounded-xl border border-white/10 h-24 overflow-hidden bg-black/40">
-                    <img src={bannerUrl} alt="Banner layout" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                    <div className="absolute inset-0 bg-black/70 opacity-0 group-hover/banner:opacity-100 flex items-center justify-center transition-opacity">
+                    <SafeImage src={bannerUrl} alt="Banner layout" className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 bg-black/55 lg:bg-black/70 opacity-100 lg:opacity-0 lg:group-hover/banner:opacity-100 flex items-center justify-center transition-opacity">
                       <button
                         type="button"
                         onClick={() => setBannerUrl('')}
-                        className="px-2 py-0.5 bg-red-650 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
+                        className="px-2.5 py-1 bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
                       >
                         REMOVE
                       </button>
@@ -422,7 +434,7 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
                   </div>
                 ) : (
                   <div className="h-24 flex flex-col items-center justify-center bg-black/40 border border-white/5 rounded-xl text-center space-y-1">
-                    <ImageIcon className="text-gray-650" size={24} />
+                    <ImageIcon className="text-gray-500" size={24} />
                     <span className="text-[8px] text-gray-500 font-semibold uppercase">NO SPECIFIC DECORATIVE BANNER</span>
                   </div>
                 )}
@@ -449,23 +461,23 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
 
               {/* Product multi-selection filter search checkbox space */}
               <div className="space-y-2 p-4 bg-black/40 border border-white/5 rounded-2xl">
-                <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 pb-2 border-b border-white/5">
                   <label className="text-[9px] font-black uppercase tracking-wider text-gray-400 font-mono">
                     Assign Products to row ({assignedIds.length} Selected)
                   </label>
-                  <div className="relative w-48">
+                  <div className="relative w-full sm:w-48">
                     <input
                       type="text"
                       placeholder="Quick Filter..."
                       value={searchProdText}
                       onChange={e => setSearchProdText(e.target.value)}
-                      className="w-full bg-[#151619] border border-white/10 rounded-lg py-1 px-2.5 pl-7 text-[10px] text-white placeholder-gray-650 focus:outline-none focus:border-[#00F0FF]"
+                      className="w-full bg-[#151619] border border-white/10 rounded-lg py-1.5 px-2.5 ps-7 text-[10px] text-white placeholder-gray-500 focus:outline-none focus:border-[#00F0FF]"
                     />
-                    <Search className="absolute left-2 top-2 text-gray-650" size={10} />
+                    <Search className="absolute start-2 top-2.5 text-gray-500" size={10} />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pe-1">
                   {filteredProdList.map(p => {
                     const selected = assignedIds.includes(p.id);
                     return (
@@ -473,16 +485,21 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
                         key={p.id}
                         type="button"
                         onClick={() => handleToggleProduct(p.id)}
-                        className={`p-2.5 rounded-xl border text-left flex items-center justify-between transition-colors cursor-pointer ${
+                        className={`p-2.5 rounded-xl border text-start flex items-center justify-between transition-colors cursor-pointer ${
                           selected 
                             ? 'bg-[#00F0FF]/10 border-[#00F0FF]/30 text-white' 
                             : 'bg-white/5 border-white/5 text-gray-400 hover:text-white hover:bg-white/10'
                         }`}
                       >
                         <div className="flex items-center gap-2 truncate max-w-[85%]">
-                          {p.thumbnail && (
-                            <img src={p.thumbnail} className="w-6 h-6 rounded object-cover" referrerPolicy="no-referrer" />
-                          )}
+                          <ProductImage
+                            src={p.thumbnail}
+                            alt={p.name}
+                            compact
+                            aspectRatio="w-7 h-7"
+                            paddingClassName="p-0.5"
+                            className="rounded border border-white/10 shrink-0"
+                          />
                           <div className="truncate">
                             <span className="text-[10px] font-bold block truncate">{p.name}</span>
                             <span className="text-[8px] text-gray-500 font-mono tracking-tight uppercase font-black">{p.platform} • EGP {p.price}</span>
@@ -526,7 +543,7 @@ export default function HomepageSectionsModule({ showToast }: HomepageSectionsMo
               </div>
 
               {/* Action commands */}
-              <div className="flex justify-end gap-3 pt-4 border-t border-white/5">
+              <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-white/5">
                 <button
                   type="button"
                   onClick={() => setIsFormOpen(false)}

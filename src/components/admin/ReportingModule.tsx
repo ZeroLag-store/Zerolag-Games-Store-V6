@@ -102,12 +102,12 @@ export default function ReportingModule({
   return (
     <div className="space-y-6">
       {/* Configure Filter Row */}
-      <div className="p-6 bg-[#151619] rounded-[2rem] border border-white/5 space-y-6">
+      <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-6">
         <h3 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-2">
           <Calendar size={14} /> FILTER OPERATIONS METRICS PERIOD
         </h3>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-end">
           <div className="space-y-1.5">
             <label className="text-[10px] font-black uppercase text-gray-400">Target Metrics Sub-system</label>
             <select
@@ -159,9 +159,9 @@ export default function ReportingModule({
 
           <button 
             onClick={handleDownloadCsvReport}
-            className="px-6 py-2.5 bg-[#00F0FF] text-black font-black uppercase text-xs tracking-widest rounded-xl hover:scale-105 transition-transform flex items-center justify-center gap-2"
+            className="w-full px-5 py-2.5 bg-[#00F0FF] text-black font-black uppercase text-xs tracking-widest rounded-xl hover:bg-[#00F0FF]/85 transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
-            <FileSpreadsheet size={16} /> DOWNLOAD CSV SPREADSHEET
+            <FileSpreadsheet size={16} className="shrink-0" /> <span className="truncate">DOWNLOAD CSV SPREADSHEET</span>
           </button>
         </div>
       </div>
@@ -169,24 +169,24 @@ export default function ReportingModule({
       {/* Numerical Metrics Summary Block */}
       {reportType !== 'inventory' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+          <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4">
             <h4 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-1">
               <DollarSign size={14} /> Cumulative Gross Settlement
             </h4>
-            <div className="text-4xl font-black text-white">{formatPrice(summaryRevenue)}</div>
+            <div className="text-3xl sm:text-4xl font-black text-white">{formatPrice(summaryRevenue)}</div>
             <p className="text-[9px] font-mono text-gray-500 uppercase">Compiled across {activeOrders.length} Completed orders within context</p>
           </div>
 
-          <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+          <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4">
             <h4 className="text-xs font-black uppercase tracking-widest text-indigo-400 flex items-center gap-1">
               <TrendingUp size={14} /> Registered Target Settlements
             </h4>
-            <div className="text-4xl font-black text-white">{activeOrders.length}</div>
+            <div className="text-3xl sm:text-4xl font-black text-white">{activeOrders.length}</div>
             <p className="text-[9px] font-mono text-gray-500 uppercase">Count of completed transactions inside domain</p>
           </div>
         </div>
       ) : (
-        <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+        <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4">
           <h4 className="text-xs font-black uppercase tracking-widest text-gray-400 flex items-center gap-2">
             <BarChart3 size={14} className="text-[#00F0FF]" /> Total Available account units details: {accounts.length}
           </h4>

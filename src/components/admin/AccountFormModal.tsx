@@ -75,7 +75,7 @@ export default function AccountFormModal({
       <motion.div 
         initial={{ scale: 0.95, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        className="w-full max-w-lg bg-[#151619] border border-white/10 rounded-[1.5rem] sm:rounded-[2.5rem] p-4 sm:p-8 space-y-5 sm:space-y-6 overflow-y-auto max-h-[90vh]"
+        className="w-full max-w-lg bg-[#151619] border border-white/10 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-8 space-y-5 sm:space-y-6 overflow-y-auto max-h-[90dvh]"
       >
         <div className="flex justify-between items-center border-b border-white/5 pb-4">
           <h2 className="text-lg font-black uppercase tracking-tight text-[#00F0FF]">
@@ -91,7 +91,7 @@ export default function AccountFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label className="text-[10px] font-black uppercase text-gray-500">Master login Email</label>
               <input 
@@ -116,7 +116,7 @@ export default function AccountFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label className="text-[10px] font-black uppercase text-gray-500">Recovery Contact Email</label>
               <input 
@@ -137,7 +137,7 @@ export default function AccountFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label className="text-[10px] font-black uppercase text-gray-500">Linked Catalog Game</label>
               <select 
@@ -169,7 +169,7 @@ export default function AccountFormModal({
           {/* SLOTS STATUS OVERRIDES */}
           <div className="border-t border-white/5 pt-4 space-y-3">
             <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Configure Slots (Primary/Secondary Allocations)</label>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {formAccount.slots?.map((slot, idx) => (
                 <div key={idx} className="p-3 bg-white/5 border border-white/5 rounded-xl space-y-2">
                   <span className="text-[8px] font-extrabold text-[#00F0FF] tracking-wider uppercase block">{slot.slotType?.replace('_', ' ')}</span>

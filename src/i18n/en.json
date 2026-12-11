@@ -10,24 +10,85 @@
     "track": "Track Accounts",
     "hardware": "Hardware",
     "top_up": "Top Up",
+    "games": "Games",
+    "gift_cards": "Gift Cards",
+    "subscriptions": "Subscriptions",
+    "offers": "Special Offers",
     "track_orders": "Track Orders",
-    "support": "Support"
+    "support": "Support",
+    "items": "items",
+    "search": "Search",
+    "search_placeholder": "Search games, cards, hardware..."
   },
   "hero": {
     "title": "ELITE GAMING",
     "subtitle": "GEAR & ACCOUNTS",
     "description": "ZeroLag is your premier destination for high-speed digital keys and verified premium accounts.",
-    "cta": "Enter Mainframe"
+    "cta": "Explore Shop"
   },
   "flash": {
-    "title": "Neural Flash Drop",
-    "description": "Limited inventory remaining in the vault. Sync now before the neural link expires.",
-    "cta": "Secure Drop"
+    "title": "Flash Deal",
+    "description": "Limited-time savings on verified titles. Instant digital delivery.",
+    "cta": "Claim Offer"
+  },
+  "product": {
+    "in_stock": "In Stock",
+    "out_of_stock": "Out of Stock",
+    "unavailable": "Unavailable",
+    "choose_options": "Choose Options",
+    "add_to_cart": "Add to Cart",
+    "added": "Added",
+    "add_to_wishlist": "Add to Wishlist",
+    "remove_from_wishlist": "Remove from Wishlist",
+    "compare": "Compare",
+    "instant_delivery": "Instant Delivery",
+    "warranty_year": "1-Year Official Warranty",
+    "specifications": "Specifications & Details",
+    "reviews": "Customer Reviews",
+    "related_products": "Related Products",
+    "supported_platforms": "Compatible Platforms",
+    "edition_selection": "Select Platform & Edition",
+    "overview": "Product Overview",
+    "languages": "Languages & Region",
+    "delivery_type": "Delivery Method"
+  },
+  "cart": {
+    "title": "Shopping Cart",
+    "empty": "Your cart is empty",
+    "empty_desc": "Explore our catalog and add digital games, subscriptions, or gear to your cart.",
+    "start_shopping": "Start Shopping",
+    "subtotal": "Subtotal",
+    "discount": "Discount",
+    "total": "Total",
+    "checkout": "Proceed to Checkout",
+    "clear": "Clear Cart",
+    "remove": "Remove"
+  },
+  "search": {
+    "placeholder": "Search games, gift cards, hardware...",
+    "searching": "Searching catalog...",
+    "results_for": "Results",
+    "view_all_results": "View all in Shop",
+    "no_results": "No matching products found",
+    "no_results_desc": "Try searching with different keywords or explore all categories in the store.",
+    "trending": "Popular Searches",
+    "clear": "Clear"
+  },
+  "shop": {
+    "filter_by": "Suggestions",
+    "no_products": "No products found matching your search."
   },
   "common": {
-    "search": "Translate Search...",
+    "search": "Search...",
     "cart": "Cart",
     "loading": "Loading...",
-    "error": "Error detected"
+    "error": "Error detected",
+    "close": "Close",
+    "view_all": "View All",
+    "previous": "Previous",
+    "next": "Next",
+    "all_rights_reserved": "All Rights Reserved",
+    "install_app": "Install App",
+    "install_ios": "Install on iOS"
   }
 }

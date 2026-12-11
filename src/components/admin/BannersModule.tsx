@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, getDoc } from 'firebase/firestore';
 import { db, OperationType, handleFirestoreError } from '../../firebase';
-import { uploadMedia } from '../../lib/storageHelper';
+import { uploadMedia, deleteImageHelper } from '../../lib/storageHelper';
+import { SafeImage } from '../SafeImage';
 import { FeaturedBanner } from '../../types';
 import { safeAddDoc, safeUpdateDoc, cleanFirestoreData } from '../../lib/firestoreUtils';
 
@@ -125,12 +126,12 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
     setUploadingImage(true);
     setMainImageProgress(0);
     try {
-      console.log("[BANNERS SERVICE] Uploading banner main image file...");
+      console.log("[BANNERS SERVICE] Uploading banner main image file to Cloudflare R2 (banners/)...");
       const res = await uploadMedia(file, (percent) => {
         setMainImageProgress(percent);
-      });
+      }, { folder: 'banners' });
       setImageUrl(res.url);
-      showToast("SUCCESS: Banner main cover uploaded successfully.");
+      showToast("SUCCESS: Banner main cover uploaded to Cloudflare R2.");
     } catch (err: any) {
       console.error(err);
       showToast(`ERROR: ${err?.message || err}`);
@@ -146,12 +147,12 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
     setUploadingMobileImage(true);
     setMobileImageProgress(0);
     try {
-      console.log("[BANNERS SERVICE] Uploading banner mobile image file...");
+      console.log("[BANNERS SERVICE] Uploading banner mobile image file to Cloudflare R2 (banners/)...");
       const res = await uploadMedia(file, (percent) => {
         setMobileImageProgress(percent);
-      });
+      }, { folder: 'banners' });
       setMobileImageUrl(res.url);
-      showToast("SUCCESS: Mobile banner updated successfully.");
+      showToast("SUCCESS: Mobile banner updated on Cloudflare R2.");
     } catch (err: any) {
       console.error(err);
       showToast(`ERROR: ${err?.message || err}`);
@@ -195,9 +196,20 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
 
     try {
       if (editingBanner) {
+        const previousMainUrl = editingBanner.imageUrl || '';
+        const previousMobileUrl = editingBanner.mobileImageUrl || '';
+
         console.log("[BANNERS SERVICE] Updating banner: ", editingBanner.id, payload);
         const docRef = doc(db, 'featured_banners', editingBanner.id);
         await safeUpdateDoc(docRef, payload);
+
+        if (previousMainUrl && previousMainUrl !== payload.imageUrl) {
+          await deleteImageHelper(previousMainUrl);
+        }
+        if (previousMobileUrl && previousMobileUrl !== payload.mobileImageUrl) {
+          await deleteImageHelper(previousMobileUrl);
+        }
+
         showToast("SUCCESS: Changes saved successfully.");
         if (onLogActivity) {
           onLogActivity("Edit Banner", "Marketing", `Updated banner title: ${title}`);
@@ -229,9 +241,17 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
       return;
     }
 
+    const targetBanner = banners.find(b => b.id === id);
+
     try {
       console.log("[BANNERS SERVICE] Purging banner document: ", id);
       await deleteDoc(doc(db, 'featured_banners', id));
+      if (targetBanner?.imageUrl) {
+        await deleteImageHelper(targetBanner.imageUrl);
+      }
+      if (targetBanner?.mobileImageUrl) {
+        await deleteImageHelper(targetBanner.mobileImageUrl);
+      }
       showToast("SUCCESS: Changes saved successfully.");
       if (onLogActivity) {
         onLogActivity("Delete Banner", "Marketing", `Permanently purged banner title: ${bannerTitle}`);
@@ -340,9 +360,9 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
   return (
     <div className="space-y-6">
       {/* Module Hub Banner */}
-      <div className="relative p-8 bg-[#151619] rounded-[2.5rem] border border-white/5 overflow-hidden">
+      <div className="relative p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2.5rem] border border-white/5 overflow-hidden">
         <div className="relative z-10 space-y-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="px-3 py-1 bg-pink-500/10 text-pink-400 rounded-full text-[9px] font-black uppercase tracking-widest font-mono">
               MARKETING DISPATCH
             </span>
@@ -352,7 +372,7 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
           </div>
           <div className="space-y-1">
             <h2 className="text-xl sm:text-2xl font-black uppercase tracking-normal text-white flex items-center gap-2">
-              <Layers className="text-[#00F0FF]" /> Featured Display Banners
+              <Layers className="text-[#00F0FF] shrink-0" /> Featured Display Banners
             </h2>
             <p className="text-xs text-gray-400 font-semibold uppercase leading-relaxed max-w-xl">
               Construct, arrange, schedule, and live-toggle immersive widescreen graphical campaign slides. Instant storefront reflect — zero site caching.
@@ -362,11 +382,11 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
           <div className="flex flex-wrap gap-3 pt-2">
             <button
               onClick={openCreate}
-              className="px-4 py-2.5 bg-[#00F0FF] hover:bg-[#00F0FF]/80 text-[#0B0B0F] font-black uppercase tracking-widest text-[9px] rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full sm:w-auto justify-center px-4 py-2.5 bg-[#00F0FF] hover:bg-[#00F0FF]/80 text-[#0B0B0F] font-black uppercase tracking-widest text-[9px] rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus size={14} strokeWidth={3} /> Create Promo Banner
             </button>
-            <div className="flex bg-black/40 border border-white/5 rounded-xl p-0.5">
+            <div className="flex flex-wrap bg-black/40 border border-white/5 rounded-xl p-0.5">
               <button
                 onClick={() => setViewTab('all')}
                 className={`px-3 py-1.5 text-[9px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
@@ -386,7 +406,7 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
             </div>
           </div>
         </div>
-        <div className="absolute top-0 right-0 p-8 text-white/5 pointer-events-none">
+        <div className="absolute top-0 ltr:right-0 rtl:left-0 p-8 text-white/5 pointer-events-none">
           <Sparkles size={160} />
         </div>
       </div>
@@ -400,8 +420,8 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
           </p>
         </div>
       ) : filteredBanners.length === 0 ? (
-        <div className="p-16 text-center bg-[#151619] border border-white/5 rounded-[2.5rem] space-y-4">
-          <ImageIcon className="text-gray-650 mx-auto" size={48} />
+        <div className="p-10 sm:p-16 text-center bg-[#151619] border border-white/5 rounded-2xl sm:rounded-[2.5rem] space-y-4">
+          <ImageIcon className="text-gray-500 mx-auto" size={48} />
           <h3 className="text-xs font-black uppercase tracking-widest text-gray-400">
             NO BANNERS DISCOVERED IN CORRESPONDING SECTOR
           </h3>
@@ -424,18 +444,18 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
                 <div className="flex flex-col sm:flex-row items-center gap-5 w-full md:w-3/5">
                   <div className="w-full sm:w-32 h-20 rounded-2xl overflow-hidden relative border border-white/10 flex-shrink-0 bg-black/40 shadow-inner">
                     <div className={`absolute inset-0 bg-gradient-to-r ${banner.bgColor || 'from-cyan-500 to-purple-500'} opacity-30 mix-blend-multiply`}></div>
-                    <img 
+                    <SafeImage 
                       src={banner.imageUrl} 
                       alt="Banner thumbnail" 
                       className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
+                      compact
                     />
                     <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-black/80 px-2 py-0.5 rounded border border-white/10 text-[8px] font-mono text-gray-400">
                       Order: {banner.displayOrder}
                     </div>
                   </div>
 
-                  <div className="space-y-1 text-center sm:text-left w-full overflow-hidden">
+                  <div className="space-y-1 text-center sm:text-start w-full min-w-0 overflow-hidden">
                     <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                       <h4 className="text-xs font-black uppercase tracking-tight text-white truncate max-w-full">
                         {banner.title}
@@ -475,7 +495,7 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
                       )}
                     </div>
                     {banner.buttonText && (
-                      <div className="text-[9px] font-bold text-gray-500">
+                      <div className="text-[9px] font-bold text-gray-500 break-all">
                         BTN: <span className="text-white bg-white/5 py-0.5 px-2 border border-white/5 rounded-full">{banner.buttonText}</span> &rarr; <span className="text-[#00F0FF] underline">{banner.buttonUrl || "not set"}</span>
                       </div>
                     )}
@@ -544,7 +564,7 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
                   <button
                     type="button"
                     onClick={() => handleDelete(banner.id, banner.title)}
-                    className="p-2 bg-red-650/10 border border-red-650/20 text-red-500 hover:bg-red-600 hover:text-white rounded-xl transition-all cursor-pointer animate-pulse"
+                    className="p-2 bg-red-600/10 border border-red-600/20 text-red-500 hover:bg-red-600 hover:text-white rounded-xl transition-all cursor-pointer"
                     title="Permanently Purge Banner"
                   >
                     <Trash2 size={14} />
@@ -558,11 +578,12 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
 
       {/* Modal Slideover Form / Dialog for Create and Edit */}
       {isFormOpen && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
-          <div className="bg-[#0B0B0F] border border-white/10 rounded-[2.5rem] p-6 sm:p-8 max-w-2xl w-full space-y-6 max-h-[90vh] overflow-y-auto shadow-2xl relative">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto animate-fade-in">
+          <div className="bg-[#0B0B0F] border border-white/10 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-8 max-w-2xl w-full space-y-6 max-h-[92dvh] overflow-y-auto shadow-2xl relative">
             <button
               onClick={handleCloseForm}
-              className="absolute top-6 right-6 p-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white rounded-xl transition-colors cursor-pointer"
+              aria-label="Close banner modal"
+              className="absolute top-5 sm:top-6 end-4 sm:end-6 p-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white rounded-xl transition-colors cursor-pointer"
             >
               <X size={16} />
             </button>
@@ -678,8 +699,8 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
                   <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block font-mono">Desktop / Main Banner URL *</span>
                   {imageUrl ? (
                     <div className="relative group/main rounded-xl border border-white/10 h-24 overflow-hidden bg-black/40">
-                      <img src={imageUrl} alt="Main Banner Preview" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                      <div className="absolute inset-0 bg-black/70 opacity-0 group-hover/main:opacity-100 flex items-center justify-center transition-opacity">
+                      <SafeImage src={imageUrl} alt="Main Banner Preview" className="w-full h-full object-cover" />
+                      <div className="absolute inset-0 bg-black/55 lg:bg-black/70 opacity-100 lg:opacity-0 lg:group-hover/main:opacity-100 flex items-center justify-center transition-opacity">
                         <button
                           type="button"
                           onClick={() => setImageUrl('')}
@@ -691,7 +712,7 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
                     </div>
                   ) : (
                     <div className="h-24 flex flex-col items-center justify-center bg-black/60 border border-white/5 rounded-xl text-center p-2 space-y-1">
-                      <ImageIcon className="text-gray-650" size={24} />
+                      <ImageIcon className="text-gray-500" size={24} />
                       <span className="text-[8px] text-gray-500 font-black uppercase">WIDESCREEN ARTWORK MISSING</span>
                     </div>
                   )}
@@ -721,8 +742,8 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
                   <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block font-mono">Mobile Device Optimized Banner URL</span>
                   {mobileImageUrl ? (
                     <div className="relative group/mobile rounded-xl border border-white/10 h-24 overflow-hidden bg-black/40">
-                      <img src={mobileImageUrl} alt="Mobile Banner Preview" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                      <div className="absolute inset-0 bg-black/70 opacity-0 group-hover/mobile:opacity-100 flex items-center justify-center transition-opacity">
+                      <SafeImage src={mobileImageUrl} alt="Mobile Banner Preview" className="w-full h-full object-cover" />
+                      <div className="absolute inset-0 bg-black/55 lg:bg-black/70 opacity-100 lg:opacity-0 lg:group-hover/mobile:opacity-100 flex items-center justify-center transition-opacity">
                         <button
                           type="button"
                           onClick={() => setMobileImageUrl('')}
@@ -734,7 +755,7 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
                     </div>
                   ) : (
                     <div className="h-24 flex flex-col items-center justify-center bg-black/60 border border-white/5 rounded-xl text-center p-2 space-y-1">
-                      <ImageIcon className="text-gray-650" size={24} />
+                      <ImageIcon className="text-gray-500" size={24} />
                       <span className="text-[8px] text-gray-500 font-black uppercase">MOBILE SLOTH ARTWORK</span>
                     </div>
                   )}
@@ -829,7 +850,7 @@ export default function BannersModule({ showToast, onLogActivity }: BannersModul
               </div>
 
               {/* Submit & Cancel */}
-              <div className="flex justify-end gap-3 pt-4 border-t border-white/5">
+              <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-white/5">
                 <button
                   type="button"
                   onClick={handleCloseForm}

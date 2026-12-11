@@ -50,8 +50,8 @@ export default function WarrantyReservationModule({
   return (
     <div className="space-y-6">
       {/* Tab toggle */}
-      <div className="flex justify-between items-center border-b border-white/5 pb-3">
-        <div className="flex gap-4 text-xs font-black uppercase tracking-widest text-[#00F0FF]">
+      <div className="flex flex-wrap justify-between items-center gap-3 border-b border-white/5 pb-3">
+        <div className="flex flex-wrap gap-3 sm:gap-4 text-xs font-black uppercase tracking-widest text-[#00F0FF]">
           <button 
             onClick={() => setSubTab('warranties')}
             className={`pb-1 border-b-2 transition-all ${subTab === 'warranties' ? 'text-white border-white' : 'text-gray-500 hover:text-white border-transparent'}`}
@@ -82,26 +82,26 @@ export default function WarrantyReservationModule({
             placeholder={`Filter ${subTab}...`}
             value={termQuery}
             onChange={e => setTermQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-[#0B0B0F] border border-white/10 rounded-lg text-xs"
+            className="w-full ps-9 pe-3 py-2 bg-[#0B0B0F] border border-white/10 rounded-lg text-xs"
           />
-          <Search className="absolute left-3 top-2.5 text-gray-400" size={14} />
+          <Search className="absolute start-3 top-2.5 text-gray-400" size={14} />
         </div>
       </div>
 
       {/* Warranties ledger list */}
       {subTab === 'warranties' && (
-        <div className="p-4 sm:p-6 bg-[#151619] rounded-[2rem] border border-white/5 overflow-hidden">
+        <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 overflow-hidden">
           {/* Desktop View Table */}
           <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-start border-collapse">
               <thead>
                 <tr className="border-b border-white/5 text-[9px] font-black uppercase tracking-[0.2em] text-gray-500">
-                  <th className="py-4 pl-4">Game Account / Slot</th>
+                  <th className="py-4 ps-4">Game Account / Slot</th>
                   <th className="py-4">VIP Client</th>
                   <th className="py-4 text-center">Inception Date</th>
                   <th className="py-4 text-center">Expiry Target</th>
                   <th className="py-4 text-center">Protection State</th>
-                  <th className="py-4 pr-4 text-right">Administrative Override</th>
+                  <th className="py-4 pe-4 text-end">Administrative Override</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5 text-xs text-gray-300">
@@ -110,7 +110,7 @@ export default function WarrantyReservationModule({
                     const isExpiringSoon = new Date(w.endDate?.seconds * 1000 || w.endDate).getTime() - Date.now() < 30 * 24 * 60 * 60 * 1000;
                     return (
                       <tr key={w.id} className="hover:bg-white/[0.01]">
-                        <td className="py-4 pl-4">
+                        <td className="py-4 ps-4">
                           <div className="font-extrabold uppercase text-xs text-gray-200">{w.productName}</div>
                           <div className="text-[10px] text-gray-500 uppercase tracking-widest">{w.slotType.replace('_', ' ')}</div>
                         </td>
@@ -128,7 +128,7 @@ export default function WarrantyReservationModule({
                             {w.status}
                           </span>
                         </td>
-                        <td className="py-4 pr-4 text-right">
+                        <td className="py-4 pe-4 text-end">
                           <div className="flex gap-2 justify-end">
                             <button 
                               onClick={() => onUpdateWarrantyStatus(w.id, 'ACTIVE')}
@@ -171,9 +171,9 @@ export default function WarrantyReservationModule({
                 const isExpiringSoon = new Date(w.endDate?.seconds * 1000 || w.endDate).getTime() - Date.now() < 30 * 24 * 60 * 60 * 1000;
                 return (
                   <div key={w.id} className="bg-[#1A1C20]/80 rounded-2xl border border-white/5 p-4 space-y-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <div className="font-extrabold uppercase text-white font-mono">{w.productName}</div>
-                      <span className={`inline-block px-2.5 py-0.5 text-[8px] font-mono font-black uppercase rounded-lg ${
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-extrabold uppercase text-white font-mono min-w-0 break-words">{w.productName}</div>
+                      <span className={`inline-block px-2.5 py-0.5 text-[8px] font-mono font-black uppercase rounded-lg shrink-0 ${
                         w.status === 'ACTIVE' ? 'bg-green-500/10 text-green-400 border border-green-500/20' : 'bg-red-500/10 text-red-500'
                       }`}>
                         {w.status}
@@ -232,17 +232,17 @@ export default function WarrantyReservationModule({
 
       {/* Reservations Holds List */}
       {subTab === 'reservations' && (
-        <div className="p-4 sm:p-6 bg-[#151619] rounded-[2rem] border border-white/5 overflow-hidden">
+        <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 overflow-hidden">
           {/* Desktop View Table */}
           <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-start border-collapse">
               <thead>
                 <tr className="border-b border-white/5 text-[9px] font-black uppercase tracking-[0.2em] text-gray-500">
-                  <th className="py-4 pl-4">Game / Slot Detail</th>
+                  <th className="py-4 ps-4">Game / Slot Detail</th>
                   <th className="py-4">VIP Client Name</th>
                   <th className="py-4 text-center">Reservation Expiry Target</th>
                   <th className="py-4 text-center">Reservation Hold State</th>
-                  <th className="py-4 pr-4 text-right">Actions Override</th>
+                  <th className="py-4 pe-4 text-end">Actions Override</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5 text-xs text-gray-300">
@@ -252,7 +252,7 @@ export default function WarrantyReservationModule({
                     const isHoldingExpired = expiryTime.getTime() < Date.now();
                     return (
                       <tr key={r.id} className="hover:bg-white/[0.01]">
-                        <td className="py-4 pl-4">
+                        <td className="py-4 ps-4">
                           <div className="font-extrabold uppercase text-xs text-gray-200">{r.productName}</div>
                           <div className="text-[10px] text-gray-500 uppercase tracking-widest">{r.slotType}</div>
                         </td>
@@ -270,7 +270,7 @@ export default function WarrantyReservationModule({
                             {r.status}
                           </span>
                         </td>
-                        <td className="py-4 pr-4 text-right">
+                        <td className="py-4 pe-4 text-end">
                           <div className="flex gap-2 justify-end">
                             <button 
                               onClick={() => { onUpdateReservationStatus(r.id, 'COMPLETED'); showToast('Cleared hold'); }}
@@ -308,9 +308,9 @@ export default function WarrantyReservationModule({
                 const isHoldingExpired = expiryTime.getTime() < Date.now();
                 return (
                   <div key={r.id} className="bg-[#1A1C20]/80 rounded-2xl border border-white/5 p-4 space-y-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <div className="font-extrabold uppercase text-white font-mono">{r.productName}</div>
-                      <span className={`inline-block px-2.5 py-0.5 text-[8px] font-mono font-black uppercase rounded-lg ${
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-extrabold uppercase text-white font-mono min-w-0 break-words">{r.productName}</div>
+                      <span className={`inline-block px-2.5 py-0.5 text-[8px] font-mono font-black uppercase rounded-lg shrink-0 ${
                         r.status === 'ACTIVE' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 
                         r.status === 'COMPLETED' ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-500'
                       }`}>

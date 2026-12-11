@@ -7,6 +7,7 @@ import {
 import { Customer, DigitalAccount, AccountSlot, Order, OrderStatus, SlotType } from '../../types';
 import { formatPrice } from '../../lib/utils';
 import { apiService } from '../../lib/apiService';
+import { SafeImage } from '../SafeImage';
 import { motion } from 'framer-motion';
 
 interface OrdersModuleProps {
@@ -192,7 +193,7 @@ export default function OrdersModule({
   return (
     <div className="space-y-6">
       {/* Sub Tabs Toggle Navigation */}
-      <div className="flex flex-wrap border-b border-white/5 gap-6 text-xs font-black uppercase tracking-widest pb-3">
+      <div className="flex overflow-x-auto sm:flex-wrap border-b border-white/5 gap-4 sm:gap-6 text-xs font-black uppercase tracking-widest pb-3 whitespace-nowrap">
         {[
           { id: 'list', val: 'SALES HISTORY LEDGER (ERP)', color: 'text-gray-300' },
           { id: 'web-orders', val: 'ONLINE WEB CHECKOUTS', color: 'text-[#25D366]' },
@@ -202,7 +203,7 @@ export default function OrdersModule({
           <button
             key={tab.id}
             onClick={() => setActiveSubTab(tab.id as any)}
-            className={`transition-all relative pb-3 ${
+            className={`transition-all relative pb-3 shrink-0 ${
               activeSubTab === tab.id 
                 ? tab.id === 'create' ? 'text-[#00F0FF]' : tab.id === 'analytics' ? 'text-[#6C5CE7]' : tab.id === 'web-orders' ? 'text-[#25D366]' : 'text-white' 
                 : 'text-gray-500 hover:text-white'
@@ -210,12 +211,12 @@ export default function OrdersModule({
           >
             {tab.val}
             {tab.id === 'web-orders' && webCheckoutOrders.length > 0 && (
-              <span className="ml-1.5 px-1.5 py-0.5 bg-[#25D366] text-black rounded text-[9px] font-black">
+              <span className="ms-1.5 px-1.5 py-0.5 bg-[#25D366] text-black rounded text-[9px] font-black">
                 {webCheckoutOrders.length}
               </span>
             )}
             {activeSubTab === tab.id && (
-              <span className={`absolute bottom-0 left-0 right-0 h-[2px] ${
+              <span className={`absolute bottom-0 inset-x-0 h-[2px] ${
                 tab.id === 'create' ? 'bg-[#00F0FF]' : tab.id === 'analytics' ? 'bg-[#6C5CE7]' : tab.id === 'web-orders' ? 'bg-[#25D366]' : 'bg-white'
               }`} />
             )}
@@ -228,7 +229,7 @@ export default function OrdersModule({
       {/* Create Order Flow */}
       {activeSubTab === 'create' && (
         <form onSubmit={handlePlaceOrder} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6 p-6 bg-[#151619] border border-white/5 rounded-3xl">
+          <div className="lg:col-span-2 space-y-6 p-4 sm:p-6 bg-[#151619] border border-white/5 rounded-2xl sm:rounded-3xl">
             <h3 className="text-xs font-black uppercase text-[#00F0FF] tracking-widest flex items-center gap-2">
               <ShoppingCart size={14} /> ORDER PLACEMENT WIZARD
             </h3>
@@ -327,7 +328,7 @@ export default function OrdersModule({
           </div>
 
           {/* Quick billing metadata panel */}
-          <div className="p-6 bg-[#151619] border border-white/5 rounded-3xl h-fit space-y-6">
+          <div className="p-4 sm:p-6 bg-[#151619] border border-white/5 rounded-2xl sm:rounded-3xl h-fit space-y-6">
             <h4 className="text-[10px] font-black uppercase text-gray-400 tracking-widest">TRANSACTION MATRIX PREVIEW</h4>
             
             <div className="space-y-4 text-xs divide-y divide-white/5">
@@ -359,44 +360,44 @@ export default function OrdersModule({
       {/* History Ledger List (ERP Manual) */}
       {activeSubTab === 'list' && (
         <div className="space-y-4">
-          <div className="p-6 bg-[#151619] rounded-2xl border border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
+          <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl border border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
             <div className="relative w-full sm:w-72">
               <input 
                 type="text" 
                 placeholder="Search ERP manual transactions..."
                 value={orderSearchQuery}
                 onChange={e => setOrderSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs focus:outline-none"
+                className="w-full ps-9 pe-3 py-2 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs focus:outline-none text-white"
               />
-              <Search className="absolute left-3 top-2.5 text-gray-500" size={14} />
+              <Search className="absolute start-3 top-2.5 text-gray-500" size={14} />
             </div>
 
             <div className="text-[10px] font-black uppercase text-gray-500 tracking-widest flex items-center gap-2">
-              <RefreshCcw size={14} className="animate-spin text-[#00F0FF]" /> Live Syncing database manual orders log
+              <RefreshCcw size={14} className="text-[#00F0FF]" /> Live Syncing database manual orders log
             </div>
           </div>
 
-          <div className="p-4 sm:p-6 bg-[#151619] rounded-[2rem] border border-white/5 overflow-hidden">
+          <div className="p-3 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 overflow-hidden">
             
             {/* Desktop View: Wide spacing, high readability table */}
             <div className="hidden md:block w-full overflow-x-auto rounded-2xl border border-white/5 bg-[#0D0E12]">
-              <table className="w-full text-left border-collapse min-w-[1150px] table-auto">
+              <table className="w-full text-start border-collapse min-w-[1150px] table-auto">
                 <thead>
                   <tr className="border-b border-white/5 text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 bg-white/[0.02]">
-                    <th className="py-4 pl-4 pr-3 min-w-[130px] whitespace-nowrap">Order Code</th>
+                    <th className="py-4 ps-4 pe-3 min-w-[130px] whitespace-nowrap">Order Code</th>
                     <th className="py-4 px-3 min-w-[120px] whitespace-nowrap">Date</th>
                     <th className="py-4 px-3 min-w-[170px]">CRM Customer</th>
                     <th className="py-4 px-3 min-w-[210px]">Target Credentials</th>
                     <th className="py-4 px-3 min-w-[120px] whitespace-nowrap">Amount EGP</th>
                     <th className="py-4 px-3 min-w-[140px] whitespace-nowrap">Profit Status</th>
-                    <th className="py-4 pl-3 pr-4 min-w-[200px] text-right whitespace-nowrap">Ledger Action</th>
+                    <th className="py-4 ps-3 pe-4 min-w-[200px] text-end whitespace-nowrap">Ledger Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5 text-sm">
                   {filteredErpOrders.length > 0 ? (
                     filteredErpOrders.map((ord) => (
                       <tr key={ord.id} className="hover:bg-white/[0.02]/70 transition-all">
-                        <td className="py-5 pl-4 pr-3 font-mono font-black text-white whitespace-nowrap">
+                        <td className="py-5 ps-4 pe-3 font-mono font-black text-white whitespace-nowrap">
                           <span className="bg-white/5 border border-white/10 px-2.5 py-1 select-all rounded font-mono text-xs">
                             {ord.orderNumber}
                           </span>
@@ -446,7 +447,7 @@ export default function OrdersModule({
                             <option className="bg-[#151619] text-orange-400" value="Refunded">Refunded</option>
                           </select>
                         </td>
-                        <td className="py-5 pl-3 pr-4 min-w-[200px] text-right whitespace-nowrap">
+                        <td className="py-5 ps-3 pe-4 min-w-[200px] text-end whitespace-nowrap">
                           <div className="flex items-center justify-end gap-2 shrink-0 flex-nowrap">
                             <button
                               type="button"
@@ -520,7 +521,7 @@ export default function OrdersModule({
                           {formatPrice(ord.price)}
                         </span>
                       </div>
-                      <div className="text-right">
+                      <div className="text-end">
                         <span className="text-[8px] text-gray-500 block uppercase font-bold tracking-wider mb-1">State status</span>
                         <select 
                           value={ord.status}
@@ -582,37 +583,37 @@ export default function OrdersModule({
       {/* ONLINE WEB CHECKOUTS (New requested page) */}
       {activeSubTab === 'web-orders' && (
         <div className="space-y-4">
-          <div className="p-6 bg-[#151619] rounded-2xl border border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
+          <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl border border-white/5 flex flex-col sm:flex-row justify-between items-center gap-4">
             <div className="relative w-full sm:w-72">
               <input 
                 type="text" 
                 placeholder="Search web checkouts (Name, ID, product...)"
                 value={webSearchQuery}
                 onChange={e => setWebSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs focus:outline-none text-white"
+                className="w-full ps-9 pe-3 py-2 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs focus:outline-none text-white"
               />
-              <Search className="absolute left-3 top-2.5 text-gray-500" size={14} />
+              <Search className="absolute start-3 top-2.5 text-gray-500" size={14} />
             </div>
 
             <div className="text-[10px] font-black uppercase text-gray-500 tracking-widest flex items-center gap-2">
-              <RefreshCcw size={14} className="animate-spin text-[#25D366]" /> Live sync online web payments
+              <RefreshCcw size={14} className="text-[#25D366]" /> Live sync online web payments
             </div>
           </div>
 
-          <div className="p-4 sm:p-6 bg-[#151619] rounded-[2rem] border border-white/5 overflow-hidden">
+          <div className="p-3 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 overflow-hidden">
             
             {/* Desktop View: Cozy and high visual scanning for web checkouts table */}
             <div className="hidden md:block w-full overflow-x-auto rounded-2xl border border-white/5 bg-[#0D0E12]">
-              <table className="w-full text-left border-collapse min-w-[1360px] table-auto">
+              <table className="w-full text-start border-collapse min-w-[1360px] table-auto">
                 <thead>
                   <tr className="border-b border-white/5 text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 bg-white/[0.02]">
-                    <th className="py-4 pl-4 pr-3 min-w-[140px] whitespace-nowrap">Order ID</th>
+                    <th className="py-4 ps-4 pe-3 min-w-[140px] whitespace-nowrap">Order ID</th>
                     <th className="py-4 px-3 min-w-[210px] whitespace-nowrap">Date / Client Details</th>
                     <th className="py-4 px-3 min-w-[240px] whitespace-nowrap">Game & Version License</th>
                     <th className="py-4 px-3 min-w-[140px] whitespace-nowrap">Amount Due & Gateway</th>
                     <th className="py-4 px-3 min-w-[150px] whitespace-nowrap">Upload Screenshot Proof</th>
                     <th className="py-4 px-3 min-w-[190px] whitespace-nowrap">State Status</th>
-                    <th className="py-4 pl-3 pr-4 min-w-[340px] text-right whitespace-nowrap">Admin Verification Handlers</th>
+                    <th className="py-4 ps-3 pe-4 min-w-[340px] text-end whitespace-nowrap">Admin Verification Handlers</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5 text-sm">
@@ -621,7 +622,7 @@ export default function OrdersModule({
                       <tr key={ord.id} className="hover:bg-white/[0.02]/70 transition-all">
                         
                         {/* Order ID */}
-                        <td className="py-5 pl-4 pr-3 whitespace-nowrap">
+                        <td className="py-5 ps-4 pe-3 whitespace-nowrap">
                           <span className="font-mono font-black text-white px-2.5 py-1 bg-white/5 border border-white/10 rounded select-all font-mono text-xs whitespace-nowrap">
                             {ord.orderId || ord.orderNumber || 'WEB-ORDER'}
                           </span>
@@ -682,9 +683,10 @@ export default function OrdersModule({
                                 rel="noopener noreferrer"
                                 className="group flex items-center gap-2 p-1.5 px-3 bg-[#00F0FF]/10 hover:bg-[#00F0FF] border border-[#00F0FF]/20 hover:border-transparent rounded-xl text-[#00F0FF] hover:text-black font-black transition-all text-[10px] uppercase tracking-wide whitespace-nowrap shrink-0"
                               >
-                                <img 
-                                  src={ord.paymentProofUrl} 
-                                  alt="Screenshot Proof" 
+                                <SafeImage
+                                  src={ord.paymentProofUrl}
+                                  alt="Screenshot Proof"
+                                  compact
                                   className="w-5 h-5 object-cover rounded border border-[#00F0FF]/30 group-hover:border-transparent shrink-0"
                                 />
                                 <span className="flex items-center gap-1">
@@ -711,14 +713,14 @@ export default function OrdersModule({
                               ord.status === 'Paid' ? 'bg-emerald-400' :
                               ord.status === 'Delivered' ? 'bg-cyan-400' :
                               ord.status === 'Cancelled' ? 'bg-red-500' :
-                              'bg-yellow-400 animate-pulse'
+                              'bg-yellow-400'
                             }`} />
                             <span className="whitespace-nowrap">{ord.status || 'Pending Payment Verification'}</span>
                           </span>
                         </td>
 
                         {/* Handlers (Mark Paid, Mark Delivered, Cancel Order) */}
-                        <td className="py-5 pl-3 pr-4 min-w-[340px] text-right whitespace-nowrap">
+                        <td className="py-5 ps-3 pe-4 min-w-[340px] text-end whitespace-nowrap">
                           <div className="flex items-center justify-end gap-2 shrink-0 flex-nowrap">
                             
                             {/* Mark Paid */}
@@ -837,7 +839,7 @@ export default function OrdersModule({
               {filteredWebOrders.length > 0 ? (
                 filteredWebOrders.map((ord: any) => (
                   <div key={ord.id} className="bg-[#1A1C20]/85 rounded-2xl border border-white/5 p-4 space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono font-black text-white text-xs bg-white/5 border border-white/10 px-2 py-0.5 rounded select-all">
                         {ord.orderId || ord.orderNumber || 'WEB-ORDER'}
                       </span>
@@ -853,8 +855,8 @@ export default function OrdersModule({
 
                     <div className="space-y-1">
                       <span className="text-[8px] text-gray-500 block uppercase font-bold tracking-wider">Client / Subscribed License</span>
-                      <div className="font-extrabold text-white text-sm uppercase">{ord.customerName}</div>
-                      <div className="text-xs text-gray-400 font-mono">{ord.customerEmail}</div>
+                      <div className="font-extrabold text-white text-sm uppercase break-words">{ord.customerName}</div>
+                      <div className="text-xs text-gray-400 font-mono break-all">{ord.customerEmail}</div>
                       {ord.customerPhone && (
                         <div className="text-xs text-[#00F0FF] font-mono">📞 {ord.customerPhone}</div>
                       )}
@@ -869,7 +871,7 @@ export default function OrdersModule({
 
                     <div className="space-y-1 bg-black/25 p-3 rounded-xl border border-white/5">
                       <span className="text-[8px] text-gray-500 block uppercase font-bold tracking-wider">Acquired Title</span>
-                      <div className="text-xs font-bold text-[#00F0FF] uppercase">{ord.productName || 'Direct Package License'}</div>
+                      <div className="text-xs font-bold text-[#00F0FF] uppercase break-words">{ord.productName || 'Direct Package License'}</div>
                       <div className="text-[9px] text-gray-400 font-semibold mt-0.5">
                         Selected: <span className="text-pink-400 font-mono font-black">{ord.selectedVersion || 'Secondary'}</span>
                       </div>
@@ -883,7 +885,7 @@ export default function OrdersModule({
                         </span>
                         <span className="text-[9px] text-[#25D366] font-bold uppercase block -mt-0.5">{ord.paymentMethod || 'InstaPay'}</span>
                       </div>
-                      <div className="text-right flex justify-end">
+                      <div className="text-end flex justify-end">
                         {ord.paymentProofUrl ? (
                           <a 
                             href={ord.paymentProofUrl}
@@ -891,9 +893,10 @@ export default function OrdersModule({
                             rel="noopener noreferrer"
                             className="flex items-center gap-2 p-1.5 px-3 bg-[#00F0FF]/10 text-[#00F0FF] rounded-lg border border-[#00F0FF]/20 text-[10px] font-black uppercase tracking-wide"
                           >
-                            <img 
-                              src={ord.paymentProofUrl} 
-                              alt="Screenshot Proof" 
+                            <SafeImage
+                              src={ord.paymentProofUrl}
+                              alt="Screenshot Proof"
+                              compact
                               className="w-4 h-4 object-cover rounded border border-[#00F0FF]/30"
                             />
                             Proof <ExternalLink size={10} />
@@ -1005,13 +1008,13 @@ export default function OrdersModule({
 
       {/* Edit Order & Receipt Modal */}
       {editingOrder && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-[#151619] border border-white/10 rounded-3xl p-6 w-full max-w-2xl space-y-6 relative text-left shadow-2xl">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-[#151619] border border-white/10 rounded-2xl sm:rounded-3xl p-4 sm:p-6 w-full max-w-2xl space-y-6 relative text-start shadow-2xl max-h-[92dvh] overflow-y-auto">
             
             {/* Header */}
             <div className="flex justify-between items-start gap-4 border-b border-white/5 pb-4">
-              <div>
-                <span className="text-[9px] font-mono font-black text-[#00F0FF] uppercase tracking-widest px-2 py-0.5 bg-[#00F0FF]/10 rounded border border-[#00F0FF]/25">
+              <div className="min-w-0">
+                <span className="text-[9px] font-mono font-black text-[#00F0FF] uppercase tracking-widest px-2 py-0.5 bg-[#00F0FF]/10 rounded border border-[#00F0FF]/25 inline-block break-all">
                   Order ID: {editingOrder.orderId || editingOrder.orderNumber || 'WEB-ORDER'}
                 </span>
                 <h3 className="text-sm font-black uppercase text-white mt-2">
@@ -1021,37 +1024,37 @@ export default function OrdersModule({
               <button
                 type="button"
                 onClick={() => setEditingOrder(null)}
-                className="p-1 text-gray-500 hover:text-white transition-colors"
+                className="p-1 text-gray-500 hover:text-white transition-colors shrink-0"
               >
                 <XCircle size={20} />
               </button>
             </div>
 
             {/* Modal Tabs */}
-            <div className="flex gap-4 border-b border-white/5 pb-2 text-xs font-black uppercase tracking-wider">
+            <div className="flex overflow-x-auto sm:flex-wrap gap-3 sm:gap-4 border-b border-white/5 pb-2 text-xs font-black uppercase tracking-wider whitespace-nowrap">
               <button
                 type="button"
                 onClick={() => setModalTab('info')}
-                className={`pb-2 relative transition-all ${modalTab === 'info' ? 'text-[#00F0FF]' : 'text-gray-500 hover:text-white'}`}
+                className={`pb-2 relative transition-all shrink-0 ${modalTab === 'info' ? 'text-[#00F0FF]' : 'text-gray-500 hover:text-white'}`}
               >
                 1. Client & Delivery Info
-                {modalTab === 'info' && <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#00F0FF]" />}
+                {modalTab === 'info' && <span className="absolute bottom-0 inset-x-0 h-[2px] bg-[#00F0FF]" />}
               </button>
               <button
                 type="button"
                 onClick={() => setModalTab('receipt')}
-                className={`pb-2 relative transition-all ${modalTab === 'receipt' ? 'text-pink-400' : 'text-gray-500 hover:text-white'}`}
+                className={`pb-2 relative transition-all shrink-0 ${modalTab === 'receipt' ? 'text-pink-400' : 'text-gray-500 hover:text-white'}`}
               >
                 2. Automated Receipt
-                {modalTab === 'receipt' && <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-pink-400" />}
+                {modalTab === 'receipt' && <span className="absolute bottom-0 inset-x-0 h-[2px] bg-pink-400" />}
               </button>
               <button
                 type="button"
                 onClick={() => setModalTab('edit')}
-                className={`pb-2 relative transition-all ${modalTab === 'edit' ? 'text-purple-400' : 'text-gray-500 hover:text-white'}`}
+                className={`pb-2 relative transition-all shrink-0 ${modalTab === 'edit' ? 'text-purple-400' : 'text-gray-500 hover:text-white'}`}
               >
                 3. Update Metadata
-                {modalTab === 'edit' && <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-purple-400" />}
+                {modalTab === 'edit' && <span className="absolute bottom-0 inset-x-0 h-[2px] bg-purple-400" />}
               </button>
             </div>
 
@@ -1136,7 +1139,7 @@ export default function OrdersModule({
                   </div>
 
                   <div className="relative">
-                    <pre className="bg-[#0B0B0F] p-4 text-[10px] sm:text-xs font-mono text-gray-300 border border-white/5 rounded-xl whitespace-pre-wrap select-all max-h-[240px] overflow-y-auto w-full leading-normal">
+                    <pre className="bg-[#0B0B0F] p-3 sm:p-4 text-[10px] sm:text-xs font-mono text-gray-300 border border-white/5 rounded-xl whitespace-pre-wrap break-all select-all max-h-[240px] overflow-y-auto overflow-x-auto w-full leading-normal">
                       {editingOrder.receiptText || `========================================
      ZEROLAG GAMES STORE RECEIPT
 ========================================

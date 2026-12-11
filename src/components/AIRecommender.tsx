@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Sparkles, Send, Bot, User, ChevronRight, Gamepad2, BrainCircuit } from 'lucide-react';
+import { Sparkles, Send, Bot, ChevronRight, Gamepad2, BrainCircuit } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiService } from '../lib/apiService';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface RecommendedGame {
   id?: string;
@@ -12,6 +13,8 @@ interface RecommendedGame {
 }
 
 export default function AIRecommender() {
+  const { language, isRTL } = useLanguage();
+  const isAr = language === 'ar';
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [recommendations, setRecommendations] = useState<RecommendedGame[]>([]);
@@ -33,63 +36,69 @@ export default function AIRecommender() {
         setRecommendations([]);
       }
     } catch (err: any) {
-      console.error("AI recommender error:", err);
-      setError("The AI is currently recalibrating. Please try again in a moment.");
+      console.error('AI recommender error:', err);
+      setError(
+        isAr
+          ? 'حدث خطأ مؤقت. يرجى المحاولة مرة أخرى بعد لحظات.'
+          : 'Recommendations are temporarily unavailable. Please try again shortly.'
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="w-full bg-[#151619] border border-white/5 rounded-[2.5rem] overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.3)]">
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] min-h-[500px]">
-        {/* Left: Chat Area */}
-        <div className="p-8 lg:p-12 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-white/5 bg-gradient-to-br from-white/[0.02] to-transparent">
-          <div className="space-y-6">
-            <div className="inline-flex items-center gap-2 px-4 py-2 bg-[#00F0FF]/10 rounded-full text-[#00F0FF] text-[10px] font-black uppercase tracking-[0.2em]">
+    <div className="w-full bg-[#151619] border border-white/10 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl">
+      <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[420px]">
+        {/* Prompt Area */}
+        <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 flex flex-col justify-between border-b lg:border-b-0 lg:border-e border-white/10 bg-gradient-to-br from-white/[0.02] to-transparent">
+          <div className="space-y-4">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-[#00F0FF]/10 border border-[#00F0FF]/20 rounded-full text-[#00F0FF] text-xs font-bold">
               <BrainCircuit size={14} />
-              AI Neural Recommender
+              <span>{isAr ? 'مقترح الألعاب الذكي' : 'Smart Game Finder'}</span>
             </div>
-            
-            <h2 className="text-4xl lg:text-5xl font-black uppercase tracking-tighter leading-none">
-              FIND YOUR NEXT <br />
-              <span className="text-[#00F0FF] drop-shadow-[0_0_15px_rgba(0,240,255,0.4)]">OBSESSION</span>
+
+            <h2 className="text-2xl sm:text-4xl font-black uppercase tracking-tight leading-tight text-white">
+              {isAr ? 'اكتشف لعبتك' : 'FIND YOUR NEXT'}{' '}
+              <span className="text-[#00F0FF]">{isAr ? 'المفضلة القادمة' : 'FAVORITE GAME'}</span>
             </h2>
-            
-            <p className="text-gray-400 text-sm max-w-md font-medium leading-relaxed">
-              Describe your mood, a game you loved, or a specific "vibe" you're looking for. Our neural engine will scan the vault for your perfect match.
+
+            <p className="text-gray-400 text-sm max-w-md leading-relaxed">
+              {isAr
+                ? 'صف نوع الألعاب التي تفضلها أو تجربة تحب خوضها وسنقترح عليك أنسب العناوين.'
+                : 'Describe a genre, mood, or title you enjoyed and get tailored game recommendations from our catalog.'}
             </p>
           </div>
 
-          <form onSubmit={handleSuggest} className="mt-12 relative group/form">
-            <div className="absolute inset-x-0 -top-px h-px bg-gradient-to-r from-transparent via-[#00F0FF]/50 to-transparent"></div>
-            <div className="relative flex items-center gap-4 bg-white/5 border border-white/10 rounded-2xl p-2 pl-6 focus-within:border-[#00F0FF]/50 transition-all duration-300">
-              <input 
-                type="text" 
+          <form onSubmit={handleSuggest} className="mt-8 relative">
+            <div className="flex items-center gap-2 sm:gap-3 bg-white/5 border border-white/10 rounded-xl p-1.5 ps-4 focus-within:border-[#00F0FF]/60 transition-colors">
+              <input
+                type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="I want something dark, mysterious and story-driven..."
-                className="flex-1 bg-transparent border-none focus:outline-none text-sm placeholder:text-gray-600 py-3"
+                placeholder={isAr ? 'أبحث عن لعبة قصة ومغامرات...' : 'Dark story-driven RPG or co-op shooter...'}
+                className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-sm text-white placeholder:text-gray-500 py-2.5"
               />
-              <button 
+              <button
                 type="submit"
                 disabled={loading || !input.trim()}
-                className="bg-[#00F0FF] text-black w-12 h-12 rounded-xl flex items-center justify-center hover:bg-[#33F3FF] transition-all active:scale-95 disabled:opacity-50 disabled:grayscale"
+                aria-label={isAr ? 'بحث عن اقتراحات' : 'Get recommendations'}
+                className="bg-[#00F0FF] text-[#0B0B0F] w-11 h-11 rounded-lg flex items-center justify-center hover:bg-[#33F3FF] transition-all active:scale-95 disabled:opacity-50 shrink-0"
               >
                 {loading ? (
-                  <div className="w-5 h-5 border-2 border-black border-t-transparent rounded-full animate-spin"></div>
+                  <div className="w-4 h-4 border-2 border-[#0B0B0F] border-t-transparent rounded-full animate-spin" />
                 ) : (
-                  <Send size={18} strokeWidth={2.5} />
+                  <Send size={16} className={isRTL ? 'rotate-180' : ''} />
                 )}
               </button>
             </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {['Soulslike', 'Open World', 'Cozy RPG', 'Hyper-Fast'].map((tag) => (
-                <button 
+            <div className="mt-3 flex flex-wrap gap-2">
+              {['Soulslike', 'Open World', 'Co-op Action', 'Sports'].map((tag) => (
+                <button
                   key={tag}
                   type="button"
                   onClick={() => setInput(tag)}
-                  className="text-[10px] font-bold uppercase tracking-widest px-3 py-1 bg-white/5 hover:bg-white/10 rounded-lg text-gray-500 hover:text-[#00F0FF] transition-all border border-transparent hover:border-[#00F0FF]/20"
+                  className="text-xs font-semibold px-3 py-1.5 bg-white/5 hover:bg-white/10 rounded-lg text-gray-400 hover:text-[#00F0FF] transition-all border border-white/5 hover:border-[#00F0FF]/30"
                 >
                   {tag}
                 </button>
@@ -98,61 +107,63 @@ export default function AIRecommender() {
           </form>
         </div>
 
-        {/* Right: Results Area */}
-        <div className="bg-[#0B0B0F]/50 p-8 lg:p-10 flex flex-col">
-          <div className="flex items-center justify-between mb-8">
-            <span className="text-[10px] font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-2">
-              <Bot size={14} /> Neural Results
+        {/* Results Area */}
+        <div className="lg:col-span-5 bg-[#0B0B0F]/60 p-6 sm:p-8 flex flex-col">
+          <div className="flex items-center justify-between mb-6">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] flex items-center gap-2">
+              <Bot size={14} /> {isAr ? 'النتائج المقترحة' : 'Recommendations'}
             </span>
-            <div className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">
-              {recommendations.length} Detected
+            <div className="text-xs font-semibold text-gray-500">
+              {recommendations.length} {isAr ? 'نتيجة' : 'Matched'}
             </div>
           </div>
 
-          <div className="flex-1 space-y-4">
+          <div className="flex-1 space-y-3">
             <AnimatePresence mode="popLayout">
               {recommendations.length > 0 ? (
                 recommendations.map((game, i) => (
                   <motion.div
                     key={game.name}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.1 }}
-                    className="p-5 bg-white/5 border border-white/5 rounded-2xl hover:border-[#00F0FF]/30 transition-all group"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: i * 0.08 }}
+                    className="p-4 bg-white/5 border border-white/10 rounded-xl hover:border-[#00F0FF]/30 transition-all group"
                   >
-                    <div className="flex justify-between items-start mb-2">
-                      <h4 className="font-black uppercase tracking-tight group-hover:text-[#00F0FF] transition-colors">{game.name}</h4>
-                      <span className="text-[10px] font-black text-[#00F0FF] bg-[#00F0FF]/10 px-2 py-0.5 rounded-md border border-[#00F0FF]/20">
-                        {game.matchScore}% MATCH
+                    <div className="flex justify-between items-start gap-2 mb-1.5">
+                      <h4 className="font-bold text-white group-hover:text-[#00F0FF] transition-colors">
+                        {game.name}
+                      </h4>
+                      <span className="text-[11px] font-bold text-[#00F0FF] bg-[#00F0FF]/10 px-2 py-0.5 rounded-md border border-[#00F0FF]/20 shrink-0">
+                        {game.matchScore}%
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 italic">
-                      "{game.reason}"
-                    </p>
-                    <Link 
-                      to={`/shop?search=${game.name}`}
-                      className="mt-4 flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-white/40 hover:text-[#00F0FF] transition-colors"
+                    <p className="text-xs text-gray-400 leading-relaxed line-clamp-2">{game.reason}</p>
+                    <Link
+                      to={`/shop?q=${encodeURIComponent(game.name)}`}
+                      className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-gray-300 hover:text-[#00F0FF] transition-colors"
                     >
-                      Search in Store <ChevronRight size={10} />
+                      <span>{isAr ? 'ابحث في المتجر' : 'Search in Store'}</span>
+                      <ChevronRight size={12} className={isRTL ? 'rotate-180' : ''} />
                     </Link>
                   </motion.div>
                 ))
               ) : loading ? (
-                <div className="h-full flex flex-col items-center justify-center text-center space-y-4 py-20">
-                  <div className="relative">
-                    <div className="absolute inset-0 bg-[#00F0FF]/20 blur-xl rounded-full"></div>
-                    <Sparkles className="relative text-[#00F0FF] animate-pulse" size={32} />
-                  </div>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500 animate-pulse">Scanning Gaming Metadata...</p>
+                <div className="h-full flex flex-col items-center justify-center text-center space-y-3 py-14">
+                  <Sparkles className="text-[#00F0FF]" size={28} />
+                  <p className="text-xs font-bold text-gray-400">
+                    {isAr ? 'جاري البحث عن أفضل الاقتراحات...' : 'Finding matching titles...'}
+                  </p>
                 </div>
               ) : error ? (
-                <div className="h-full flex flex-col items-center justify-center text-center py-20">
-                  <p className="text-xs font-medium text-red-400 opacity-80">{error}</p>
+                <div className="h-full flex flex-col items-center justify-center text-center py-14">
+                  <p className="text-xs font-medium text-red-400">{error}</p>
                 </div>
               ) : (
-                <div className="h-full flex flex-col items-center justify-center text-center space-y-4 py-20 opacity-30 grayscale">
-                  <Gamepad2 size={40} className="text-gray-600" />
-                  <p className="text-[10px] font-black uppercase tracking-[0.3em] text-gray-600">Awaiting Input Signal</p>
+                <div className="h-full flex flex-col items-center justify-center text-center space-y-3 py-14 text-gray-500">
+                  <Gamepad2 size={36} />
+                  <p className="text-xs font-semibold">
+                    {isAr ? 'أدخل تفضيلاتك للبدء' : 'Enter a prompt above to see recommendations'}
+                  </p>
                 </div>
               )}
             </AnimatePresence>

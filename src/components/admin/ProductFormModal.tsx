@@ -8,7 +8,9 @@ import { db, handleFirestoreError, OperationType } from '../../firebase';
 import { Product } from '../../types';
 import { useAuth } from '../../App';
 import { motion } from 'framer-motion';
-import { uploadMedia } from '../../lib/storageHelper';
+import { uploadMedia, deleteImageHelper } from '../../lib/storageHelper';
+import { getStrictImageOriginStatus, isR2ImageUrl } from '../../lib/imageUtils';
+import { ProductImage } from '../ProductImage';
 import { normalizeProductConfig } from '../../lib/productNormalizer';
 import { safeAddDoc, safeUpdateDoc, cleanFirestoreData } from '../../lib/firestoreUtils';
 
@@ -133,10 +135,25 @@ export default function ProductFormModal({
 
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
+  const [replacingGalleryIdx, setReplacingGalleryIdx] = useState<number | null>(null);
   const [coverProgress, setCoverProgress] = useState<number | null>(null);
   const [galleryProgress, setGalleryProgress] = useState<string | null>(null);
+  const [coverBroken, setCoverBroken] = useState(false);
+  const [draftUploadedR2Urls, setDraftUploadedR2Urls] = useState<string[]>([]);
   const [isSavingProduct, setIsSavingProduct] = useState(false);
   const [saveProductError, setSaveProductError] = useState<string | null>(null);
+
+  const handleDiscardAndClose = async () => {
+    const originalUrls = new Set<string>(
+      [product?.imageUrl, ...(product?.galleryImages || [])].filter((u): u is string => Boolean(u))
+    );
+    for (const draftUrl of draftUploadedR2Urls) {
+      if (!originalUrls.has(draftUrl) && isR2ImageUrl(draftUrl)) {
+        await deleteImageHelper(draftUrl);
+      }
+    }
+    onClose();
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -225,16 +242,28 @@ export default function ProductFormModal({
       if (isHardware) {
         totalVariantStock = Number(formProduct.hardwareConfig.stock) || 0;
       } else if (isTopUp) {
-        totalVariantStock = formProduct.topUpPackages.reduce((acc, p) => acc + (p.stock || 999), 0);
+        totalVariantStock = (formProduct.topUpPackages as any[]).reduce(
+          (acc: number, p: any) => acc + (p.stock || 999),
+          0
+        );
       } else if (isSubscription) {
-        totalVariantStock = formProduct.subscriptionPlans.reduce((acc, s) => acc + (s.stock || 10), 0);
+        totalVariantStock = (formProduct.subscriptionPlans as any[]).reduce(
+          (acc: number, s: any) => acc + (s.stock || 10),
+          0
+        );
       } else {
         totalVariantStock = ps4PrimStock + ps5PrimStock + ps4SecStock + ps5SecStock;
         if (pcConfig.enabled) {
-          totalVariantStock += pcConfig.editions.reduce((acc, ed) => acc + (ed.stock || 0), 0);
+          totalVariantStock += (pcConfig.editions as any[]).reduce(
+            (acc: number, ed: any) => acc + (ed.stock || 0),
+            0
+          );
         }
         if (xboxConfig.enabled) {
-          totalVariantStock += xboxConfig.editions.reduce((acc, ed) => acc + (ed.stock || 0), 0);
+          totalVariantStock += (xboxConfig.editions as any[]).reduce(
+            (acc: number, ed: any) => acc + (ed.stock || 0),
+            0
+          );
         }
       }
 
@@ -256,7 +285,7 @@ export default function ProductFormModal({
         discount: Number(formProduct.discount) || 0,
         price: computedBasePrice,
         stockStatus: resolvedStockStatus,
-        imageUrl: formProduct.imageUrl || "https://images.unsplash.com/photo-1627856013091-fed6e4e30025?q=80&w=400",
+        imageUrl: (formProduct.imageUrl || '').trim(),
         galleryImages: formProduct.galleryImages || [],
         featured: !!formProduct.featured,
         trending: !!formProduct.trending,
@@ -303,11 +332,36 @@ export default function ProductFormModal({
 
       if (editingProductId) {
         await safeUpdateDoc(doc(db, 'products', editingProductId), payload);
+
+        // Clean up old/replaced R2 images ONLY after Firestore save succeeds
+        const finalUrls = new Set<string>(
+          [payload.imageUrl, ...(payload.galleryImages || [])].filter((u): u is string => Boolean(u))
+        );
+        const candidatesToCheck = new Set<string>(
+          [product?.imageUrl, ...(product?.galleryImages || []), ...draftUploadedR2Urls].filter((u): u is string => Boolean(u))
+        );
+        for (const oldUrl of candidatesToCheck) {
+          if (!finalUrls.has(oldUrl) && isR2ImageUrl(oldUrl)) {
+            await deleteImageHelper(oldUrl);
+          }
+        }
+
         showToast("SUCCESS: Changes saved successfully.");
         onLogActivity('Edit Game', 'Catalog', `Altered product metadata: ${formProduct.name}`);
         onSaveSuccess(formProduct.name, true);
       } else {
         await safeAddDoc(collection(db, 'products'), payload);
+
+        // Clean up any intermediate draft R2 uploads superseded before initial save
+        const finalUrls = new Set<string>(
+          [payload.imageUrl, ...(payload.galleryImages || [])].filter((u): u is string => Boolean(u))
+        );
+        for (const draftUrl of draftUploadedR2Urls) {
+          if (!finalUrls.has(draftUrl) && isR2ImageUrl(draftUrl)) {
+            await deleteImageHelper(draftUrl);
+          }
+        }
+
         showToast("SUCCESS: Changes saved successfully.");
         onLogActivity('Create Game', 'Catalog', `Listed new platform master catalog: ${formProduct.name}`);
         onSaveSuccess(formProduct.name, false);
@@ -327,26 +381,26 @@ export default function ProductFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-[#0B0B0F]/95 backdrop-blur-md animate-fade-in overflow-y-auto">
+    <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-[#0B0B0F]/95 backdrop-blur-md animate-fade-in overflow-y-auto">
       <motion.div 
         initial={{ scale: 0.95, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        className="w-full max-w-2xl bg-[#151619] border border-white/10 rounded-[1.5rem] sm:rounded-[2.5rem] p-4 sm:p-8 space-y-5 sm:space-y-6 my-4 sm:my-8 max-h-[90vh] overflow-y-auto"
+        className="w-full max-w-4xl bg-[#151619] border border-white/10 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-8 space-y-5 sm:space-y-6 my-4 sm:my-8 max-h-[92dvh] overflow-y-auto"
       >
-        <div className="flex justify-between items-center border-b border-white/5 pb-4">
-          <h2 className="text-lg font-black uppercase tracking-tight text-[#00F0FF]">
+        <div className="flex justify-between items-center gap-3 border-b border-white/5 pb-4">
+          <h2 className="text-base sm:text-lg font-black uppercase tracking-tight text-[#00F0FF] min-w-0">
             {editingProductId ? 'EDIT MASTER PRODUCT CATALOG' : 'REGISTER NEW PRODUCT'}
           </h2>
           <button 
             type="button"
-            onClick={onClose} 
-            className="text-gray-400 hover:text-white font-black text-xs uppercase tracking-wider"
+            onClick={handleDiscardAndClose} 
+            className="text-gray-400 hover:text-white font-black text-xs uppercase tracking-wider shrink-0"
           >
             CANCEL
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="space-y-5 max-h-[70vh] overflow-y-auto pr-2 custom-scrollbar">
+        <form onSubmit={handleSave} className="space-y-5 max-h-[75dvh] overflow-y-auto pe-1 sm:pe-2 custom-scrollbar">
           {/* Row 1: Title & Platform */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-1 md:col-span-2">
@@ -575,7 +629,7 @@ export default function ProductFormModal({
             </div>
           ) : (formProduct.category === 'Top Up' || formProduct.category === 'Gift Cards') ? (
             <div className="p-4 bg-cyan-500/[0.03] border border-cyan-500/20 rounded-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-white/5 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-3">
                 <div>
                   <span className="text-[10px] font-black uppercase text-[#00F0FF] tracking-widest block font-bold">TOP-UP PACKAGES & DENOMINATIONS</span>
                   <span className="text-[10px] text-gray-500">Configure denomination cards for customer in-game recharges</span>
@@ -697,7 +751,7 @@ export default function ProductFormModal({
             </div>
           ) : formProduct.category === 'Subscriptions' ? (
             <div className="p-4 bg-purple-500/[0.03] border border-purple-500/20 rounded-2xl space-y-4">
-              <div className="flex items-center justify-between border-b border-white/5 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-3">
                 <div>
                   <span className="text-[10px] font-black uppercase text-purple-400 tracking-widest block font-bold">SUBSCRIPTION PLANS & DURATIONS</span>
                   <span className="text-[10px] text-gray-500">Configure monthly / quarterly / annual subscription options</span>
@@ -1334,7 +1388,7 @@ export default function ProductFormModal({
 
                 {formProduct.platformsConfig.pc.enabled && (
                   <div className="space-y-3 pt-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] font-bold text-gray-400">PC Editions / Digital Keys</span>
                       <button
                         type="button"
@@ -1492,7 +1546,7 @@ export default function ProductFormModal({
 
                 {formProduct.platformsConfig.xbox.enabled && (
                   <div className="space-y-3 pt-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] font-bold text-gray-400">Xbox Editions / Accounts</span>
                       <button
                         type="button"
@@ -1617,70 +1671,108 @@ export default function ProductFormModal({
 
           {/* Row 6: Cover Image Upload */}
           <div className="space-y-2">
-            <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Main Cover Image Asset</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Main Cover Image Asset</label>
+              {(() => {
+                const origin = getStrictImageOriginStatus(formProduct.imageUrl, coverBroken);
+                const badgeClass =
+                  origin.status === 'r2'
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                    : origin.status === 'cloudinary'
+                      ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                      : 'bg-red-500/15 text-red-400 border-red-500/30';
+                return (
+                  <span className={`px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-wider ${badgeClass}`}>
+                    {origin.label}
+                  </span>
+                );
+              })()}
+            </div>
             <div className="flex flex-col sm:flex-row gap-4">
               <div className="flex-1 space-y-1">
                 <input 
                   type="text" 
                   value={formProduct.imageUrl} 
-                  onChange={e => setFormProduct(prev => ({ ...prev, imageUrl: e.target.value }))}
-                  placeholder="Paste cover URL or use loader link..."
+                  onChange={e => {
+                    setCoverBroken(false);
+                    setFormProduct(prev => ({ ...prev, imageUrl: e.target.value }));
+                  }}
+                  placeholder="Paste Cloudflare R2 image URL or upload below..."
                   className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl py-2.5 px-3 text-xs"
                 />
-                <div className="flex items-center gap-2 mt-2">
-                  <label className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-[9px] font-black uppercase cursor-pointer hover:bg-white/10">
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  <label className="flex items-center gap-2 px-3 py-1.5 bg-[#00F0FF]/10 border border-[#00F0FF]/25 text-[#00F0FF] rounded-lg text-[9px] font-black uppercase cursor-pointer hover:bg-[#00F0FF]/20 transition-colors">
                     <UploadCloud size={12} />
                     {uploadingCover 
-                      ? `UPLOADING COVER (${coverProgress !== null ? coverProgress : 0}%)` 
-                      : "UPLOAD Cover FROM STORAGE"}
+                      ? `UPLOADING TO R2 (${coverProgress !== null ? coverProgress : 0}%)` 
+                      : formProduct.imageUrl ? "REPLACE COVER IMAGE" : "UPLOAD COVER TO R2"}
                     <input 
                       type="file" 
-                      accept="image/*" 
+                      accept="image/jpeg,image/png,image/webp" 
                       className="hidden" 
+                      disabled={uploadingCover}
                       onChange={async (e) => {
-                        if (!e.target.files?.[0]) return;
+                        const file = e.target.files?.[0];
+                        if (!file) return;
                         setUploadingCover(true);
                         setCoverProgress(0);
+                        setCoverBroken(false);
                         try {
-                          const res = await uploadMedia(e.target.files[0], (percent) => {
+                          const res = await uploadMedia(file, (percent) => {
                             setCoverProgress(percent);
-                          });
+                          }, { folder: 'products' });
+                          setDraftUploadedR2Urls(prev => [...prev, res.url]);
                           setFormProduct(prev => ({ ...prev, imageUrl: res.url }));
-                          showToast("SUCCESS: Cover image uploaded successfully.");
+                          showToast("SUCCESS: Cover uploaded to Cloudflare R2 (click Save to commit).");
                         } catch (err: any) {
                           showToast(`ERROR: ${err?.message || err}`);
                         } finally {
                           setUploadingCover(false);
                           setCoverProgress(null);
+                          e.target.value = '';
                         }
                       }}
                     />
                   </label>
+                  {formProduct.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoverBroken(false);
+                        setFormProduct(prev => ({ ...prev, imageUrl: '' }));
+                      }}
+                      className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-red-400 rounded-lg text-[9px] font-black uppercase cursor-pointer"
+                    >
+                      Clear Cover
+                    </button>
+                  )}
                 </div>
               </div>
-              {formProduct.imageUrl && (
-                <img 
-                  src={formProduct.imageUrl} 
-                  alt="Cover Preview" 
-                  className="w-16 h-20 object-cover rounded-xl border border-white/10 bg-[#0B0B0F]"
-                  referrerPolicy="no-referrer"
-                />
-              )}
+              <ProductImage
+                src={formProduct.imageUrl}
+                alt="Cover Preview"
+                compact
+                aspectRatio="w-20 h-24"
+                paddingClassName="p-1"
+                className="rounded-xl border border-white/10 shrink-0"
+                onStatusChange={(s) => setCoverBroken(s === 'error')}
+              />
             </div>
           </div>
 
           {/* Row 7: Gallery Images Manager */}
           <div className="space-y-3 border-t border-white/5 pt-4">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap justify-between items-center gap-2">
               <label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Multi-gallery Screenshots Images</label>
               <label className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-500/10 border border-indigo-500/20 rounded-lg text-[9px] font-black text-indigo-400 cursor-pointer hover:bg-indigo-500/20">
                 <UploadCloud size={11} />
-                {uploadingGallery ? `UPLOADING: ${galleryProgress || "0%"}` : "UPLOAD SCREENSHOTS"}
+                {uploadingGallery ? `UPLOADING: ${galleryProgress || "0%"}` : "ADD GALLERY SCREENSHOTS"}
                 <input 
                   type="file" 
                   multiple 
-                  accept="image/*" 
+                  accept="image/jpeg,image/png,image/webp" 
                   className="hidden" 
+                  disabled={uploadingGallery}
                   onChange={async (e) => {
                     if (!e.target.files || e.target.files.length === 0) return;
                     setUploadingGallery(true);
@@ -1692,19 +1784,21 @@ export default function ProductFormModal({
                         const file = e.target.files[i];
                         const res = await uploadMedia(file, (percent) => {
                           setGalleryProgress(`File ${i + 1}/${total} (${percent}%)`);
-                        });
+                        }, { folder: 'products' });
                         urls.push(res.url);
                       }
+                      setDraftUploadedR2Urls(prev => [...prev, ...urls]);
                       setFormProduct(prev => ({
                         ...prev,
                         galleryImages: [...(prev.galleryImages || []), ...urls]
                       }));
-                      showToast("SUCCESS: Screenshot assets uploaded successfully.");
+                      showToast("SUCCESS: Gallery screenshots uploaded to Cloudflare R2 (click Save to commit).");
                     } catch (err: any) {
                       showToast(`ERROR: ${err?.message || err}`);
                     } finally {
                       setUploadingGallery(false);
                       setGalleryProgress(null);
+                      e.target.value = '';
                     }
                   }}
                 />
@@ -1713,61 +1807,105 @@ export default function ProductFormModal({
 
             {formProduct.galleryImages && formProduct.galleryImages.length > 0 ? (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white/[0.02] border border-white/5 p-3 rounded-2xl">
-                {formProduct.galleryImages.map((imgUrl, idx) => (
-                  <div key={idx} className="relative group/idx bg-black/40 rounded-xl overflow-hidden border border-white/5 aspect-video">
-                    <img 
-                      src={imgUrl} 
-                      alt={`Screenshot ${idx}`} 
-                      className="w-full h-full object-cover" 
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="absolute inset-0 bg-black/75 opacity-0 group-hover/idx:opacity-100 transition-opacity flex flex-col justify-between p-1.5">
-                      <div className="flex justify-between w-full">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => {
-                            const list = [...(formProduct.galleryImages || [])];
-                            const temp = list[idx];
-                            list[idx] = list[idx - 1];
-                            list[idx - 1] = temp;
-                            setFormProduct(p => ({ ...p, galleryImages: list }));
-                          }}
-                          className="p-1 rounded bg-white/10 hover:bg-white/20 disabled:opacity-20 text-white"
-                          title="Move back"
-                        >
-                          <ArrowLeft size={10} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === formProduct.galleryImages.length - 1}
-                          onClick={() => {
-                            const list = [...(formProduct.galleryImages || [])];
-                            const temp = list[idx];
-                            list[idx] = list[idx + 1];
-                            list[idx + 1] = temp;
-                            setFormProduct(p => ({ ...p, galleryImages: list }));
-                          }}
-                          className="p-1 rounded bg-white/10 hover:bg-white/20 disabled:opacity-20 text-white"
-                          title="Move forward"
-                        >
-                          <ArrowRight size={10} />
-                        </button>
+                {formProduct.galleryImages.map((imgUrl, idx) => {
+                  const galOrigin = getStrictImageOriginStatus(imgUrl);
+                  return (
+                    <div key={`${idx}-${imgUrl}`} className="relative group/idx bg-[#0A0B0E] rounded-xl overflow-hidden border border-white/10 aspect-video">
+                      <ProductImage
+                        src={imgUrl}
+                        alt={`Screenshot ${idx + 1}`}
+                        compact
+                        aspectRatio="w-full h-full"
+                        paddingClassName="p-1"
+                      />
+                      <span className={`absolute top-1.5 start-1.5 px-1.5 py-0.5 rounded text-[7px] font-black uppercase border backdrop-blur-sm ${
+                        galOrigin.status === 'r2'
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : galOrigin.status === 'cloudinary'
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            : 'bg-red-500/20 text-red-300 border-red-500/40'
+                      }`}>
+                        {galOrigin.status === 'r2' ? 'R2' : galOrigin.status === 'cloudinary' ? 'Legacy' : 'Missing'}
+                      </span>
+                      <div className="absolute inset-0 bg-black/55 lg:bg-black/80 opacity-100 lg:opacity-0 lg:group-hover/idx:opacity-100 transition-opacity flex flex-col justify-between p-1.5">
+                        <div className="flex justify-between w-full">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => {
+                              const list = [...(formProduct.galleryImages || [])];
+                              const temp = list[idx];
+                              list[idx] = list[idx - 1];
+                              list[idx - 1] = temp;
+                              setFormProduct(p => ({ ...p, galleryImages: list }));
+                            }}
+                            className="p-1 rounded bg-white/10 hover:bg-white/20 disabled:opacity-20 text-white cursor-pointer"
+                            title="Move back"
+                          >
+                            <ArrowLeft size={10} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === formProduct.galleryImages.length - 1}
+                            onClick={() => {
+                              const list = [...(formProduct.galleryImages || [])];
+                              const temp = list[idx];
+                              list[idx] = list[idx + 1];
+                              list[idx + 1] = temp;
+                              setFormProduct(p => ({ ...p, galleryImages: list }));
+                            }}
+                            className="p-1 rounded bg-white/10 hover:bg-white/20 disabled:opacity-20 text-white cursor-pointer"
+                            title="Move forward"
+                          >
+                            <ArrowRight size={10} />
+                          </button>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block bg-[#00F0FF]/85 hover:bg-[#00F0FF] text-black uppercase text-[8px] font-black rounded-md py-1 text-center font-mono w-full cursor-pointer">
+                            {replacingGalleryIdx === idx ? 'UPLOADING...' : 'REPLACE'}
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              className="hidden"
+                              disabled={replacingGalleryIdx !== null}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                setReplacingGalleryIdx(idx);
+                                try {
+                                  const res = await uploadMedia(file, undefined, { folder: 'products' });
+                                  setDraftUploadedR2Urls(prev => [...prev, res.url]);
+                                  setFormProduct(prev => {
+                                    const next = [...(prev.galleryImages || [])];
+                                    next[idx] = res.url;
+                                    return { ...prev, galleryImages: next };
+                                  });
+                                  showToast(`Replaced gallery image #${idx + 1} (click Save to commit).`);
+                                } catch (err: any) {
+                                  showToast(`ERROR: ${err?.message || err}`);
+                                } finally {
+                                  setReplacingGalleryIdx(null);
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const list = (formProduct.galleryImages || []).filter((_, i) => i !== idx);
+                              setFormProduct(p => ({ ...p, galleryImages: list }));
+                              showToast("Removed image from gallery draft list (click Save to commit).");
+                            }}
+                            className="bg-red-500/80 hover:bg-red-500 text-white uppercase text-[8px] font-black rounded-md py-1 text-center font-mono w-full cursor-pointer"
+                          >
+                            REMOVE
+                          </button>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const list = (formProduct.galleryImages || []).filter((_, i) => i !== idx);
-                          setFormProduct(p => ({ ...p, galleryImages: list }));
-                          showToast("Deleted image from the gallery draft list.");
-                        }}
-                        className="bg-red-500/80 hover:bg-red-500 text-white uppercase text-[8px] font-black rounded-lg py-1 text-center font-mono w-full"
-                      >
-                        REMOVE
-                      </button>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="py-4 text-center border-2 border-dashed border-white/5 rounded-2xl text-[9px] text-gray-500 uppercase tracking-widest font-bold">

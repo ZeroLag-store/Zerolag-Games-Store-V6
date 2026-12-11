@@ -1,170 +1,287 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, BrainCircuit, X, Sparkles, Gamepad2, ArrowRight } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../firebase';
-import { Link } from 'react-router-dom';
+import { Search, X, ArrowRight, Tag, Sparkles } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { formatPrice } from '../lib/utils';
+import {
+  computeProductPriceSummary,
+  formatPriceRange,
+  formatOriginalPriceRange,
+} from '../lib/productNormalizer';
 import { apiService } from '../lib/apiService';
+import { useLanguage } from '../contexts/LanguageContext';
+import { searchAndRankProducts } from '../lib/searchUtils';
+import { ProductImage } from './ProductImage';
 
-export default function SmartSearch({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) {
-  const [input, setInput] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
-  const [results, setResults] = useState<any[]>([]);
-  const [allProducts, setAllProducts] = useState<any[]>([]);
+interface SmartSearchProps {
+  isOpen: boolean;
+  onClose: () => void;
+  initialQuery?: string;
+}
+
+// Global in-memory cache for sanitized catalog products
+let cachedProducts: any[] | null = null;
+let lastCacheTime = 0;
+const CACHE_TTL = 60 * 1000; // 1 minute
+
+export async function getCachedProducts(): Promise<any[]> {
+  const now = Date.now();
+  if (cachedProducts && now - lastCacheTime < CACHE_TTL) {
+    return cachedProducts;
+  }
+  try {
+    const list = await apiService.getCatalogProducts();
+    cachedProducts = list;
+    lastCacheTime = now;
+    return list;
+  } catch (err) {
+    console.error('Failed to load products for search cache:', err);
+    return cachedProducts || [];
+  }
+}
+
+export default function SmartSearch({ isOpen, onClose, initialQuery = '' }: SmartSearchProps) {
+  const { t, isRTL, language } = useLanguage();
+  const [searchTerm, setSearchTerm] = useState(initialQuery);
+  const [debouncedTerm, setDebouncedTerm] = useState(initialQuery);
+  const [products, setProducts] = useState<any[]>(cachedProducts || []);
+  const [loading, setLoading] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
 
   useEffect(() => {
-    const fetchAll = async () => {
-      try {
-        const snap = await getDocs(collection(db, 'products'));
-        setAllProducts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      } catch (err) {
-        console.error("Failed to load products for smart search:", err);
+    if (isOpen) {
+      if (!cachedProducts) {
+        setLoading(true);
+        getCachedProducts().then(items => {
+          setProducts(items);
+          setLoading(false);
+        });
+      } else {
+        setProducts(cachedProducts);
+      }
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 50);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedTerm(searchTerm);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const results = useMemo(() => {
+    if (!debouncedTerm.trim()) return [];
+    return searchAndRankProducts(products, debouncedTerm).slice(0, 6);
+  }, [products, debouncedTerm]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isOpen) {
+        onClose();
       }
     };
-    fetchAll();
-  }, []);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
-  const handleSearch = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || isSearching) return;
-
-    setIsSearching(true);
-    try {
-      const data = await apiService.smartSearch(input.trim(), allProducts);
-      if (data && Array.isArray(data.results)) {
-        const matchedProducts = data.results.map((r: any) => {
-          const original = allProducts.find(p => p.id === r.id);
-          return original ? { ...original, aiReason: r.reason, aiHighlight: r.highlight } : null;
-        }).filter(Boolean);
-        
-        if (matchedProducts.length > 0) {
-          setResults(matchedProducts);
-        } else {
-          // Fallback search
-          const fuse = allProducts.filter(p => 
-            (p.name || '').toLowerCase().includes(input.toLowerCase()) || 
-            (p.category || '').toLowerCase().includes(input.toLowerCase())
-          );
-          setResults(fuse.slice(0, 4));
-        }
-      } else {
-        const fuse = allProducts.filter(p => 
-          (p.name || '').toLowerCase().includes(input.toLowerCase()) || 
-          (p.category || '').toLowerCase().includes(input.toLowerCase())
-        );
-        setResults(fuse.slice(0, 4));
-      }
-    } catch (err) {
-      console.error("Smart search fallback:", err);
-      // Fallback search
-      const fuse = allProducts.filter(p => 
-        (p.name || '').toLowerCase().includes(input.toLowerCase()) || 
-        (p.category || '').toLowerCase().includes(input.toLowerCase())
-      );
-      setResults(fuse.slice(0, 4));
-    } finally {
-      setIsSearching(false);
-    }
+    if (!searchTerm.trim()) return;
+    onClose();
+    navigate(`/shop?q=${encodeURIComponent(searchTerm.trim())}`);
   };
+
+  const popularSearches = ['EA FC 25', 'PS5', 'PlayStation Plus', 'Grand Theft Auto V', 'Gift Cards', 'Hardware'];
 
   return (
     <AnimatePresence>
       {isOpen && (
-        <motion.div 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[1000] flex items-start justify-center pt-20 px-4 sm:px-6"
-        >
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-3xl" onClick={onClose}></div>
-          
-          <motion.div 
-            initial={{ y: -20, opacity: 0, scale: 0.95 }}
-            animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: -20, opacity: 0, scale: 0.95 }}
-            className="relative w-full max-w-2xl bg-[#0a0a0b] rounded-[2.5rem] border border-white/5 overflow-hidden shadow-[0_0_100px_rgba(0,0,0,0.8)]"
+        <div className="fixed inset-0 z-[1000] flex items-start justify-center pt-12 sm:pt-24 px-3 sm:px-6">
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-[#0B0B0F]/85 backdrop-blur-md"
+            onClick={onClose}
+          />
+
+          {/* Modal Container */}
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="relative w-full max-w-2xl bg-[#121316] rounded-2xl border border-white/10 shadow-[0_20px_60px_rgba(0,0,0,0.8)] overflow-hidden z-10"
           >
-             <div className="p-8 space-y-6">
-                <div className="flex items-center justify-between">
-                   <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#00F0FF]/10 flex items-center justify-center text-[#00F0FF]">
-                         <BrainCircuit size={20} />
-                      </div>
-                      <div>
-                         <h3 className="text-xl font-black uppercase tracking-tighter italic">NEURAL <span className="text-[#00F0FF]">QUERENT</span></h3>
-                         <p className="text-[10px] text-gray-500 uppercase font-black tracking-widest">Advanced AI Search Protocol</p>
-                      </div>
-                   </div>
-                   <button onClick={onClose} className="p-2 hover:bg-white/5 rounded-lg transition-colors">
-                      <X size={20} className="text-gray-500" />
-                   </button>
+            {/* Search Input Bar */}
+            <form onSubmit={handleSubmit} className="relative border-b border-white/10 p-3 sm:p-4">
+              <div className="relative flex items-center">
+                <Search
+                  size={18}
+                  className="absolute start-3.5 text-gray-400 pointer-events-none"
+                />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder={t('search.placeholder', 'Search games, cards, hardware...')}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl py-3 ps-10 pe-24 text-sm sm:text-base text-white placeholder:text-gray-500 focus:outline-none focus:border-[#00F0FF] focus:ring-1 focus:ring-[#00F0FF] transition-all text-start"
+                />
+                <div className="absolute end-2.5 flex items-center gap-1">
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      className="p-1.5 text-gray-400 hover:text-white rounded-lg transition-colors"
+                      aria-label={t('search.clear', 'Clear')}
+                    >
+                      <X size={16} />
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 bg-[#00F0FF] hover:bg-[#33F3FF] text-[#0B0B0F] rounded-lg text-xs font-black uppercase tracking-wider transition-all"
+                  >
+                    {t('nav.search', 'Search')}
+                  </button>
                 </div>
+              </div>
+            </form>
 
-                <form onSubmit={handleSearch} className="relative">
-                   <input 
-                    autoFocus
-                    placeholder="E.g. 'Best strategy games for Mac under 1000 pesos'..."
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    className="w-full bg-white/5 border border-white/10 rounded-2xl py-6 pl-14 pr-6 text-white placeholder:text-white/20 focus:outline-none focus:border-[#00F0FF]/50 focus:bg-white/[0.07] transition-all font-medium"
-                   />
-                   <Search className="absolute left-6 top-1/2 -translate-y-1/2 text-gray-500" size={20} />
-                   <div className="absolute right-6 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                      <div className="text-[10px] font-black uppercase tracking-widest text-[#00F0FF] animate-pulse">Syncing</div>
-                   </div>
-                </form>
+            {/* Results or Suggestions Body */}
+            <div className="p-4 sm:p-6 max-h-[65dvh] overflow-y-auto space-y-4">
+              {loading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-3 text-gray-400">
+                  <div className="w-8 h-8 border-2 border-[#00F0FF] border-t-transparent rounded-full animate-spin" />
+                  <span className="text-xs font-bold">{t('search.searching', 'Searching catalog...')}</span>
+                </div>
+              ) : debouncedTerm.trim() && results.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-gray-400 px-1">
+                    <span>
+                      {t('search.results_for', 'Results')} ({results.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleSubmit}
+                      className="text-[#00F0FF] hover:underline flex items-center gap-1 text-xs"
+                    >
+                      {t('search.view_all_results', 'View in Shop')}
+                      <ArrowRight size={12} className={isRTL ? 'rotate-180' : ''} />
+                    </button>
+                  </div>
 
+                  <div className="divide-y divide-white/5">
+                    {results.map((product) => {
+                      const summary = computeProductPriceSummary(product);
+                      const isAvailable = summary.isAvailable && product.stockStatus !== 'Out of Stock';
+                      const priceText = formatPriceRange(
+                        summary,
+                        formatPrice,
+                        t('product.unavailable', 'Unavailable')
+                      );
+                      const originalText = formatOriginalPriceRange(summary, formatPrice);
+                      const displayName = language === 'ar' && product.nameAr ? product.nameAr : product.name;
+                      const isHardware = (product.category || '').toLowerCase().includes('hardware');
+
+                      return (
+                        <Link
+                          key={product.id}
+                          to={`/product/${product.id}`}
+                          onClick={onClose}
+                          className="flex items-center gap-3.5 p-2.5 rounded-xl hover:bg-white/5 transition-all group"
+                        >
+                          <ProductImage
+                            src={product.imageUrl}
+                            alt={displayName}
+                            fit={isHardware ? 'contain' : 'cover'}
+                            compact
+                            aspectRatio="w-11 aspect-[2/3]"
+                            paddingClassName={isHardware ? 'p-1' : ''}
+                            hoverZoom
+                            className="rounded-lg border border-white/10 shrink-0"
+                          />
+
+                          <div className="flex-1 min-w-0 text-start">
+                            <div className="flex items-center gap-1.5 text-[10px] font-bold text-gray-400 uppercase flex-wrap">
+                              <span>{product.platform || 'Multi'}</span>
+                              <span>·</span>
+                              <span>{product.category}</span>
+                              {!isAvailable && (
+                                <>
+                                  <span>·</span>
+                                  <span className="text-red-400">{t('product.out_of_stock', 'Out of Stock')}</span>
+                                </>
+                              )}
+                            </div>
+                            <h4 className="text-sm font-bold text-white group-hover:text-[#00F0FF] transition-colors truncate mt-0.5">
+                              {displayName}
+                            </h4>
+                          </div>
+
+                          <div className="text-end shrink-0 max-w-[140px]">
+                            <div
+                              className={`text-xs sm:text-sm font-black tabular-nums leading-tight ${
+                                isAvailable ? 'text-white' : 'text-rose-400'
+                              }`}
+                            >
+                              {priceText}
+                            </div>
+                            {originalText && (
+                              <div className="text-[10px] text-gray-500 line-through tabular-nums">
+                                {originalText}
+                              </div>
+                            )}
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : debouncedTerm.trim() && results.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <div className="w-12 h-12 rounded-full bg-white/5 mx-auto flex items-center justify-center text-gray-500">
+                    <Search size={22} />
+                  </div>
+                  <h4 className="text-sm font-bold text-white">{t('search.no_results', 'No matching products found')}</h4>
+                  <p className="text-xs text-gray-400 max-w-sm mx-auto">
+                    {t('search.no_results_desc', 'Try searching with different terms or explore our catalog.')}
+                  </p>
+                </div>
+              ) : (
                 <div className="space-y-4">
-                   <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-gray-600 px-2">
-                       <Sparkles size={12} /> Results
-                   </div>
-                   
-                   <div className="grid grid-cols-1 gap-2">
-                      {isSearching ? (
-                        <div className="py-12 flex flex-col items-center gap-4 text-gray-500">
-                           <div className="w-8 h-8 border-2 border-[#00F0FF]/30 border-t-[#00F0FF] rounded-full animate-spin"></div>
-                           <p className="text-[10px] font-black uppercase tracking-widest">Scanning Databases...</p>
-                        </div>
-                      ) : results.length > 0 ? (
-                        results.map(p => (
-                          <Link 
-                            key={p.id}
-                            to={`/product/${p.id}`}
-                            onClick={onClose}
-                            className="p-4 bg-white/5 border border-white/5 rounded-2xl flex items-center gap-4 hover:bg-white/10 hover:border-[#00F0FF]/30 transition-all group"
-                          >
-                             <img src={p.imageUrl} alt={p.name} className="w-16 h-16 object-cover rounded-xl border border-white/10" />
-                             <div className="flex-1">
-                                <div className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">{p.platform} / {p.category}</div>
-                                <h4 className="font-black uppercase tracking-tight text-white group-hover:text-[#00F0FF] transition-colors">{p.name}</h4>
-                                <div className="text-sm font-bold text-[#00F0FF]">{formatPrice(p.price)}</div>
-                             </div>
-                             <ArrowRight className="text-gray-700 group-hover:text-[#00F0FF] transition-colors" size={18} />
-                          </Link>
-                        ))
-                      ) : input && !isSearching ? (
-                        <div className="py-12 text-center text-gray-600 bg-white/[0.02] rounded-3xl border border-dashed border-white/5">
-                           <p className="text-xs font-black uppercase tracking-widest italic">No matches found in the mainframe.</p>
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-4">
-                           {['Elden Ring', 'Mac Games', 'Under 500', 'New RPGs'].map(tag => (
-                             <button 
-                              key={tag}
-                              onClick={() => setInput(tag)}
-                              className="p-4 bg-white/[0.03] border border-white/5 rounded-2xl text-[10px] font-black uppercase tracking-widest text-gray-500 hover:text-[#00F0FF] hover:bg-[#00F0FF]/5 hover:border-[#00F0FF]/20 transition-all flex items-center justify-between"
-                             >
-                               {tag} <Gamepad2 size={12} />
-                             </button>
-                           ))}
-                        </div>
-                      )}
-                   </div>
+                  <div className="text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Sparkles size={14} className="text-[#00F0FF]" />
+                    <span>{t('search.trending', 'Trending Searches')}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {popularSearches.map((item) => (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => {
+                          setSearchTerm(item);
+                          navigate(`/shop?q=${encodeURIComponent(item)}`);
+                          onClose();
+                        }}
+                        className="px-3.5 py-2 bg-white/5 hover:bg-[#00F0FF]/15 hover:border-[#00F0FF]/40 border border-white/10 rounded-xl text-xs font-semibold text-gray-300 hover:text-[#00F0FF] transition-all flex items-center gap-2"
+                      >
+                        <Tag size={12} className="text-gray-500" />
+                        <span>{item}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-             </div>
+              )}
+            </div>
           </motion.div>
-        </motion.div>
+        </div>
       )}
     </AnimatePresence>
   );

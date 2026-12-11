@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { uploadMedia } from '../../lib/storageHelper';
+import { uploadMedia, deleteImageHelper } from '../../lib/storageHelper';
+import { SafeImage } from '../SafeImage';
 import { safeSetDoc, cleanFirestoreData } from '../../lib/firestoreUtils';
 
 interface SubcategoryItem {
@@ -54,7 +55,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
   const handleUploadSubImage = async (file: File, categoryId: string, subName: string) => {
     setUploadingSub(subName);
     try {
-      const res = await uploadMedia(file, () => {});
+      const res = await uploadMedia(file, () => {}, { folder: 'categories' });
       // Success. Find the category and update the subcategory image url!
       const currentList = [...categories];
       const category = currentList.find(c => c.id === categoryId);
@@ -66,6 +67,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
         });
         if (index !== -1) {
           const existingSub = subs[index];
+          const oldImgUrl = typeof existingSub === 'string' ? '' : (existingSub.imageUrl || '');
           subs[index] = {
             name: typeof existingSub === 'string' ? existingSub : existingSub.name,
             imageUrl: res.url
@@ -79,12 +81,51 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
             collections,
             updatedAt: new Date().toISOString()
           });
-          showToast(`SUCCESS: Uploaded icon for "${subName}"`);
+          if (oldImgUrl && oldImgUrl !== res.url) {
+            await deleteImageHelper(oldImgUrl);
+          }
+          showToast(`SUCCESS: Uploaded icon for "${subName}" to Cloudflare R2.`);
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed uploading sub image:", err);
-      showToast("Error uploading subcategory icon.");
+      showToast(`Error uploading subcategory icon: ${err?.message || err}`);
+    } finally {
+      setUploadingSub(null);
+    }
+  };
+
+  const handleRemoveSubImage = async (categoryId: string, subName: string) => {
+    setUploadingSub(subName);
+    try {
+      const currentList = [...categories];
+      const category = currentList.find(c => c.id === categoryId);
+      if (!category) return;
+      const subs = category.subcategories ? [...category.subcategories] : [];
+      const index = subs.findIndex(s => {
+        const name = typeof s === 'string' ? s : s.name;
+        return name.toLowerCase() === subName.toLowerCase();
+      });
+      if (index === -1) return;
+      const existingSub = subs[index];
+      const oldImgUrl = typeof existingSub === 'string' ? '' : (existingSub.imageUrl || '');
+      subs[index] = typeof existingSub === 'string' ? existingSub : existingSub.name;
+      category.subcategories = subs;
+      setCategories(currentList);
+      await setDoc(doc(db, 'settings', 'taxonomy'), {
+        categories: currentList,
+        platforms,
+        genres,
+        collections,
+        updatedAt: new Date().toISOString()
+      });
+      if (oldImgUrl) {
+        await deleteImageHelper(oldImgUrl);
+      }
+      showToast(`Removed icon for "${subName}".`);
+    } catch (err: any) {
+      console.error("Failed removing sub image:", err);
+      showToast(`Error removing subcategory icon: ${err?.message || err}`);
     } finally {
       setUploadingSub(null);
     }
@@ -346,9 +387,9 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
   return (
     <div className="space-y-6">
       {/* Intro Header */}
-      <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-48 h-48 bg-[#00F0FF]/15 rounded-full blur-3xl -mr-12 -mt-12"></div>
-        <span className="px-3 py-1 bg-[#00F0FF]/15 text-[#00F0FF] text-[9px] font-black uppercase tracking-widest rounded-full border border-[#00F0FF]/10">
+      <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
+        <div className="absolute top-0 ltr:right-0 rtl:left-0 w-48 h-48 bg-[#00F0FF]/15 rounded-full blur-3xl ltr:-mr-12 rtl:-ml-12 -mt-12 pointer-events-none"></div>
+        <span className="inline-block px-3 py-1 bg-[#00F0FF]/15 text-[#00F0FF] text-[9px] font-black uppercase tracking-widest rounded-full border border-[#00F0FF]/10">
           SYSTEM TAXONOMY METADATA
         </span>
         <h2 className="text-xl font-black uppercase tracking-tighter text-white">Dynamic Tags & Categories</h2>
@@ -359,7 +400,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
 
       {/* Selector Menu Tabs */}
       {!forcedTab && (
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap gap-2 sm:gap-2.5">
           {[
             { id: 'categories', label: 'Categories & Subs', icon: <Layers size={14} /> },
             { id: 'platforms', label: 'Play Platforms', icon: <Sliders size={14} /> },
@@ -372,7 +413,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
                 setActiveTab(tab.id as any);
                 cancelEdit();
               }}
-              className={`px-5 py-3 rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2.5 transition-all cursor-pointer ${
+              className={`px-3.5 sm:px-5 py-2.5 sm:py-3 rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2 transition-all cursor-pointer ${
                 activeTab === tab.id
                   ? 'bg-[#00F0FF] text-[#0B0B0F] shadow-[0_0_15px_rgba(0,240,255,0.35)]'
                   : 'bg-[#151619] border border-white/5 text-gray-400 hover:text-white hover:bg-white/5'
@@ -385,16 +426,16 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 lg:gap-8">
         {/* Editor Form */}
-        <div className="lg:col-span-2 p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-6 h-fit">
+        <div className="lg:col-span-2 p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-6 h-fit min-w-0">
           <h3 className="text-sm font-black uppercase tracking-wider text-[#00F0FF] flex items-center gap-2">
             <FolderPlus size={16} /> 
             {editingId ? "UPDATE REFERENCE" : "REGISTER NEW CLASS"}
           </h3>
 
           <form onSubmit={handleAddOrEdit} className="space-y-4">
-            <div className="space-y-1.55">
+            <div className="space-y-1.5">
               <label className="text-[9px] font-black uppercase text-gray-500">English Standard Name</label>
               <input
                 type="text"
@@ -406,19 +447,20 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
               />
             </div>
 
-            <div className="space-y-1.55">
+            <div className="space-y-1.5">
               <label className="text-[9px] font-black uppercase text-gray-500">Arabic Localized Name</label>
               <input
                 type="text"
-                placeholder="E.g.أكشن وتقمص الأدوار"
+                dir="rtl"
+                placeholder="E.g. أكشن وتقمص الأدوار"
                 value={formNameAr}
                 onChange={e => setFormNameAr(e.target.value)}
-                className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl py-3 px-4 text-xs text-white text-right"
+                className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl py-3 px-4 text-xs text-white text-end"
               />
             </div>
 
             {activeTab === 'categories' && (
-              <div className="space-y-1.55">
+              <div className="space-y-1.5">
                 <label className="text-[9px] font-black uppercase text-gray-500">
                   Subcategories (Comma separated)
                 </label>
@@ -438,7 +480,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
                   Category Icons & Images
                 </span>
                 
-                <div className="space-y-2.5 max-h-[170px] overflow-y-auto pr-1">
+                <div className="space-y-2.5 max-h-[170px] overflow-y-auto pe-1">
                   {((categories.find(c => c.id === editingId)?.subcategories) || []).map((sub) => {
                     const name = typeof sub === 'string' ? sub : sub.name;
                     const imgUrl = typeof sub === 'string' ? '' : sub.imageUrl;
@@ -447,11 +489,11 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
                       <div key={name} className="flex items-center justify-between p-2.5 bg-[#0B0B0F] rounded-xl border border-white/5">
                         <div className="flex items-center gap-3 truncate">
                           {imgUrl ? (
-                            <img 
+                            <SafeImage 
                               src={imgUrl} 
                               alt={name} 
                               className="w-8 h-8 rounded-lg object-cover bg-white/5 border border-white/10 shrink-0" 
-                              referrerPolicy="no-referrer"
+                              compact
                             />
                           ) : (
                             <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center shrink-0">
@@ -468,20 +510,33 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
                           </div>
                         </div>
 
-                        <label className="flex items-center justify-center p-2.5 bg-white/5 hover:bg-white/10 rounded-xl text-gray-400 hover:text-white transition-all cursor-pointer">
-                          <UploadCloud size={14} className={uploadingSub === name ? "animate-bounce text-[#00F0FF]" : ""} />
-                          <input 
-                            type="file" 
-                            accept="image/*" 
-                            className="hidden" 
-                            disabled={uploadingSub !== null}
-                            onChange={(e) => {
-                              if (e.target.files?.[0]) {
-                                handleUploadSubImage(e.target.files[0], editingId, name);
-                              }
-                            }}
-                          />
-                        </label>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {imgUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSubImage(editingId, name)}
+                              disabled={uploadingSub !== null}
+                              title={`Remove icon for ${name}`}
+                              className="p-2 bg-red-500/10 hover:bg-red-500/20 rounded-xl text-red-400 transition-all cursor-pointer disabled:opacity-40"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                          <label className="flex items-center justify-center p-2.5 bg-white/5 hover:bg-white/10 rounded-xl text-gray-400 hover:text-white transition-all cursor-pointer" title="Upload / Replace Icon">
+                            <UploadCloud size={14} className={uploadingSub === name ? "animate-pulse text-[#00F0FF]" : ""} />
+                            <input 
+                              type="file" 
+                              accept="image/*" 
+                              className="hidden" 
+                              disabled={uploadingSub !== null}
+                              onChange={(e) => {
+                                if (e.target.files?.[0]) {
+                                  handleUploadSubImage(e.target.files[0], editingId, name);
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
                       </div>
                     );
                   })}
@@ -489,7 +544,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
               </div>
             )}
 
-            <div className="pt-2 flex gap-2">
+            <div className="pt-2 flex flex-wrap gap-2">
               <button
                 type="submit"
                 disabled={saving || !formName}
@@ -512,7 +567,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
         </div>
 
         {/* List of tax items */}
-        <div className="lg:col-span-3 p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+        <div className="lg:col-span-3 p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4 min-w-0">
           <div className="flex items-center justify-between pb-3 border-b border-white/5">
             <h3 className="text-xs font-black uppercase text-gray-500 tracking-wider">
               {items.length} Registered Nodes inside {activeTab.toUpperCase()}
@@ -524,11 +579,11 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
               <span className="text-xs font-black uppercase tracking-widest">No keys or tags listed.</span>
             </div>
           ) : (
-            <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[500px] overflow-y-auto pe-1">
               {items.map((item, idx) => (
                 <div
                   key={item.id}
-                  className={`p-4 rounded-2xl border flex items-center justify-between transition-all ${
+                  className={`p-3.5 sm:p-4 rounded-2xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 transition-all ${
                     item.isHidden 
                       ? 'bg-black/40 border-white/5 opacity-50' 
                       : editingId === item.id 
@@ -536,7 +591,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
                         : 'bg-[#0B0B0F] border-white/10'
                   }`}
                 >
-                  <div className="space-y-1 truncate max-w-[65%]">
+                  <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="w-5 h-5 bg-white/5 text-[9px] font-bold font-mono text-gray-500 rounded flex items-center justify-center shrink-0">
                         {item.displayOrder}
@@ -551,7 +606,7 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
                       )}
                     </div>
                     {item.subcategories && item.subcategories.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mt-1.5 pl-7">
+                      <div className="flex flex-wrap gap-1.5 mt-1.5 ps-7">
                         {item.subcategories.map(s => {
                           const name = typeof s === 'string' ? s : s.name;
                           const imgUrl = typeof s === 'string' ? '' : s.imageUrl;
@@ -559,11 +614,11 @@ export default function TaxonomyModule({ showToast, forcedTab }: TaxonomyModuleP
                           return (
                             <span key={name} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white/5 rounded-md text-[8px] font-mono text-gray-400 capitalize border border-white/5">
                               {imgUrl && (
-                                <img 
+                                <SafeImage 
                                   src={imgUrl} 
                                   alt={name} 
                                   className="w-3 h-3 rounded-full object-cover shrink-0 select-none bg-white/10" 
-                                  referrerPolicy="no-referrer"
+                                  compact
                                 />
                               )}
                               <span>{name}</span>

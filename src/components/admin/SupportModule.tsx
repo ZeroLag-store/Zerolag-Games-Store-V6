@@ -89,7 +89,7 @@ export default function SupportModule() {
   });
 
   return (
-    <div className="bg-[#151619] rounded-3xl border border-white/5 p-6 space-y-6">
+    <div className="bg-[#151619] rounded-2xl sm:rounded-3xl border border-white/5 p-4 sm:p-6 space-y-6">
       
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-white/5">
         <div>
@@ -98,14 +98,14 @@ export default function SupportModule() {
         </div>
         
         {/* Quick parameters filters */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5 bg-[#0b0b0f] p-1 border border-white/5 rounded-xl">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 bg-[#0b0b0f] p-1 border border-white/5 rounded-xl overflow-x-auto max-w-full whitespace-nowrap">
             {['ALL', 'PENDING', 'IN_PROGRESS', 'SOLVED'].map(st => (
               <button
                 key={st}
                 onClick={() => setStatusFilter(st as any)}
-                className={`px-3 py-1.5 text-[9px] font-black uppercase tracking-wider rounded-lg transition-colors ${
-                  statusFilter === st ? 'bg-[#00F0FF] text-black' : 'text-gray-405 hover:text-white'
+                className={`px-3 py-1.5 text-[9px] font-black uppercase tracking-wider rounded-lg transition-colors shrink-0 ${
+                  statusFilter === st ? 'bg-[#00F0FF] text-black' : 'text-gray-400 hover:text-white'
                 }`}
               >
                 {st}
@@ -116,7 +116,7 @@ export default function SupportModule() {
           <select
             value={priorityFilter}
             onChange={e => setPriorityFilter(e.target.value as any)}
-            className="bg-[#0b0b0f] border border-white/5 rounded-xl text-[9px] py-2 px-3 font-black uppercase tracking-wider text-white"
+            className="w-full sm:w-auto bg-[#0b0b0f] border border-white/5 rounded-xl text-[9px] py-2 px-3 font-black uppercase tracking-wider text-white"
           >
             <option value="ALL">PRIORITY: ALL</option>
             <option value="Low">Low Only</option>
@@ -136,13 +136,13 @@ export default function SupportModule() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           
           {/* Main Chat Stream */}
-          <div className="lg:col-span-2 space-y-6 bg-black/30 p-6 rounded-2xl border border-white/5">
-            <div className="flex justify-between items-center pb-3 border-b border-white/5">
+          <div className="lg:col-span-2 space-y-6 bg-black/30 p-4 sm:p-6 rounded-2xl border border-white/5 min-w-0">
+            <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-white/5">
               <button 
                 onClick={() => setSelectedTicket(null)}
                 className="flex items-center gap-2 text-[10px] text-gray-400 hover:text-white uppercase font-black"
               >
-                <ArrowLeft size={14} /> Back to ledger
+                <ArrowLeft size={14} className="rtl:rotate-180" /> Back to ledger
               </button>
 
               <span className={`px-2.5 py-1 rounded-md text-[9px] font-black tracking-wider uppercase ${
@@ -155,13 +155,13 @@ export default function SupportModule() {
             </div>
 
             {/* Chat logs render */}
-            <div className="space-y-4 max-h-[350px] overflow-y-auto pr-2">
+            <div className="space-y-4 max-h-[350px] overflow-y-auto pe-2">
               <div className="p-4 bg-white/5 rounded-xl border border-white/5 space-y-2">
-                <div className="flex items-center justify-between text-[10px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
                   <span className="text-[#00F0FF] uppercase font-black">ORIGINAL DISPATCH BY USER</span>
                   <span className="font-mono text-gray-500">{selectedTicket.createdAt}</span>
                 </div>
-                <p className="text-xs text-white uppercase font-medium leading-normal tracking-wide whitespace-pre-wrap mt-2">{selectedTicket.description}</p>
+                <p className="text-xs text-white uppercase font-medium leading-normal tracking-wide whitespace-pre-wrap mt-2 break-words">{selectedTicket.description}</p>
               </div>
 
               {/* Replier conversation trail */}
@@ -170,20 +170,20 @@ export default function SupportModule() {
                   key={idx}
                   className={`p-4 rounded-xl border max-w-[85%] text-xs ${
                     r.sender === 'staff' 
-                      ? 'bg-blue-500/5 border-blue-500/10 ml-auto text-right' 
-                      : 'bg-white/5 border-white/5 mr-auto text-left'
+                      ? 'bg-blue-500/5 border-blue-500/10 ms-auto text-end' 
+                      : 'bg-white/5 border-white/5 me-auto text-start'
                   }`}
                 >
                   <span className="text-[8px] text-gray-500 uppercase font-black tracking-widest block mb-1">
                     {r.sender === 'staff' ? 'Your feedback (Staff)' : 'Customer Client'}
                   </span>
-                  <p className="text-white font-semibold uppercase tracking-wide text-[10px]">{r.message}</p>
+                  <p className="text-white font-semibold uppercase tracking-wide text-[10px] break-words">{r.message}</p>
                 </div>
               ))}
             </div>
 
             {/* Admin replier interface */}
-            <form onSubmit={handleSendAdminReply} className="pt-4 border-t border-white/5 flex gap-3">
+            <form onSubmit={handleSendAdminReply} className="pt-4 border-t border-white/5 flex flex-col sm:flex-row gap-2.5 sm:gap-3">
               <input 
                 placeholder="Type response detailing action / credentials adjustment..."
                 value={adminReplyText}
@@ -193,7 +193,7 @@ export default function SupportModule() {
               <button 
                 type="submit"
                 disabled={!adminReplyText.trim() || sendingReply}
-                className="px-6 bg-[#00F0FF] hover:bg-[#33F3FF] text-black font-black uppercase text-xs tracking-widest rounded-xl disabled:bg-gray-700"
+                className="px-6 py-3 bg-[#00F0FF] hover:bg-[#33F3FF] text-black font-black uppercase text-xs tracking-widest rounded-xl disabled:bg-gray-700 shrink-0"
               >
                 Reply
               </button>
@@ -201,15 +201,15 @@ export default function SupportModule() {
           </div>
 
           {/* Ticket Information & Quick Actions Pane */}
-          <div className="col-span-1 bg-black/40 p-6 rounded-2xl border border-white/5 space-y-6 text-xs text-gray-400 font-mono">
+          <div className="col-span-1 bg-black/40 p-4 sm:p-6 rounded-2xl border border-white/5 space-y-6 text-xs text-gray-400 font-mono min-w-0">
             <div>
               <span className="text-[9px] uppercase font-black block text-gray-500">Ticket Category</span>
-              <span className="text-white uppercase font-black mt-1 text-sm block">{selectedTicket.category}</span>
+              <span className="text-white uppercase font-black mt-1 text-sm block break-words">{selectedTicket.category}</span>
             </div>
 
             <div>
               <span className="text-[9px] uppercase font-black block text-gray-500">Client Email</span>
-              <span className="text-white font-bold mt-1 text-xs block">{selectedTicket.email}</span>
+              <span className="text-white font-bold mt-1 text-xs block break-all">{selectedTicket.email}</span>
             </div>
 
             <div>
@@ -260,22 +260,22 @@ export default function SupportModule() {
             <>
               {/* Desktop View Table */}
               <div className="hidden md:block">
-                <table className="w-full text-left text-xs uppercase tracking-wider">
+                <table className="w-full text-start text-xs uppercase tracking-wider">
                   <thead>
                     <tr className="border-b border-white/5 text-[9px] font-black text-gray-500">
-                      <th className="pb-3 pl-2">Ticket ID</th>
+                      <th className="pb-3 ps-2">Ticket ID</th>
                       <th className="pb-3">Client Email</th>
                       <th className="pb-3">Category</th>
                       <th className="pb-3 text-center">Priority</th>
                       <th className="pb-3 text-center">Replies</th>
                       <th className="pb-3 text-center">Status</th>
-                      <th className="pb-3 text-right pr-4">Act</th>
+                      <th className="pb-3 text-end pe-4">Act</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredTickets.map(t => (
                       <tr key={t.id} className="border-b border-white/5 hover:bg-white/10 transition-colors group">
-                        <td className="py-4 pl-2 font-mono text-[#00F0FF] font-extrabold">{t.id}</td>
+                        <td className="py-4 ps-2 font-mono text-[#00F0FF] font-extrabold">{t.id}</td>
                         <td className="py-4 font-bold text-white normal-case">{t.email}</td>
                         <td className="py-4 font-extrabold text-gray-300 max-w-[150px] truncate">{t.category}</td>
                         <td className="py-4 text-center">
@@ -291,14 +291,14 @@ export default function SupportModule() {
                         </td>
                         <td className="py-4 text-center">
                           <span className={`px-2 py-1 rounded text-[8px] font-black tracking-widest ${
-                            t.status === 'PENDING' ? 'bg-amber-500/10 text-amber-500 animate-pulse' :
+                            t.status === 'PENDING' ? 'bg-amber-500/10 text-amber-500' :
                             t.status === 'IN_PROGRESS' ? 'bg-blue-500/10 text-blue-400' :
                             'bg-green-500/10 text-green-400'
                           }`}>
                             {t.status}
                           </span>
                         </td>
-                        <td className="py-4 text-right pr-4">
+                        <td className="py-4 text-end pe-4">
                           <button
                             onClick={() => setSelectedTicket(t)}
                             className="px-3 py-1.5 bg-white/5 hover:bg-[#00F0FF] hover:text-black rounded text-[9px] font-black transition-colors"
@@ -343,9 +343,9 @@ export default function SupportModule() {
                         <span className="text-[8px] text-gray-500 block uppercase font-bold tracking-wider mb-0.5">Replies</span>
                         <span className="font-mono text-xs font-black text-gray-400">{t.replies?.length || 0}</span>
                       </div>
-                      <div className="text-right">
+                      <div className="text-end">
                         <span className={`inline-block px-2 py-0.5 rounded text-[8px] font-black tracking-widest ${
-                          t.status === 'PENDING' ? 'bg-amber-500/10 text-amber-500 animate-pulse' :
+                          t.status === 'PENDING' ? 'bg-amber-500/10 text-amber-500' :
                           t.status === 'IN_PROGRESS' ? 'bg-blue-500/10 text-blue-400' :
                           'bg-green-500/10 text-green-400'
                         }`}>

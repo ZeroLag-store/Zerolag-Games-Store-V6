@@ -1,21 +1,9 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { useState, useEffect, createContext, useContext } from 'react';
+import { useState, useEffect, createContext, useContext, lazy, Suspense } from 'react';
 import { auth, db, OperationType, handleFirestoreError } from './firebase';
 import { doc, getDoc, setDoc, serverTimestamp, onSnapshot } from 'firebase/firestore';
 import { AnimatePresence, motion } from 'motion/react';
-
-// Pages
-import Home from './pages/Home';
-import Shop from './pages/Shop';
-import ProductDetails from './pages/ProductDetails';
-import Admin from './pages/Admin';
-import Login from './pages/Login';
-import Contact from './pages/Contact';
-import About from './pages/About';
-import Profile from './pages/Profile';
-import Checkout from './pages/Checkout';
-import CustomerLookup from './pages/CustomerLookup';
 import { LanguageProvider } from './contexts/LanguageContext';
 
 // Components
@@ -24,9 +12,31 @@ import Footer from './components/Footer';
 import AISupportHub from './components/AISupportHub';
 import ComparisonBar from './components/ComparisonBar';
 import CartDrawer from './components/CartDrawer';
+import OfflineIndicator from './components/OfflineIndicator';
 
 import { Product } from './types';
-import { resolveVariantStock } from './lib/productNormalizer';
+import { resolveVariantStock, sanitizeProductForPublicCatalog } from './lib/productNormalizer';
+
+// Lazy-loaded Pages for optimized bundle and fast initial render
+const Home = lazy(() => import('./pages/Home'));
+const Shop = lazy(() => import('./pages/Shop'));
+const ProductDetails = lazy(() => import('./pages/ProductDetails'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Login = lazy(() => import('./pages/Login'));
+const Contact = lazy(() => import('./pages/Contact'));
+const About = lazy(() => import('./pages/About'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Checkout = lazy(() => import('./pages/Checkout'));
+const CustomerLookup = lazy(() => import('./pages/CustomerLookup'));
+
+function RouteLoadingFallback() {
+  return (
+    <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4">
+      <div className="w-10 h-10 border-3 border-[#00F0FF] border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(0,240,255,0.4)]"></div>
+      <span className="text-[10px] font-black uppercase tracking-[0.25em] text-gray-500">Loading ZeroLag Engine...</span>
+    </div>
+  );
+}
 
 interface AuthContextType {
   user: User | null;
@@ -91,7 +101,8 @@ export default function App() {
   const [cart, setCart] = useState<any[]>(() => {
     try {
       const saved = localStorage.getItem('zl_cart');
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.map((item) => sanitizeProductForPublicCatalog(item)) : [];
     } catch (e) {
       return [];
     }
@@ -122,58 +133,61 @@ export default function App() {
     localStorage.setItem('zl_wishlist', JSON.stringify(wishlist));
   }, [wishlist]);
 
-  const getItemStockLimit = (item: any) => {
-    if (!item) return 0;
-    if (item.stockStatus === 'Out of Stock') return 0;
-    if (typeof item.variantStock === 'number' && item.variantStock >= 0) {
-      return item.variantStock;
-    }
+  const MAX_CART_QTY_PER_ITEM = 20;
+
+  const isCartItemAvailable = (item: any): boolean => {
+    if (!item) return false;
+    if (item.stockStatus === 'Out of Stock' || item.inStock === false) return false;
     const resolution = resolveVariantStock(item, item);
-    return resolution.stock;
+    return resolution.isAvailable;
   };
 
   const addToCart = (product: any, quantity: number = 1) => {
-    const stockLimit = getItemStockLimit(product);
-    if (stockLimit <= 0) {
+    if (!isCartItemAvailable(product)) {
       showToast('Error: This item is out of stock');
       return;
     }
-    
+
+    const sanitizedProduct = sanitizeProductForPublicCatalog(product);
+
     setCart(prev => {
-      const existingItem = prev.find(item => item.id === product.id);
+      const existingItem = prev.find(item => item.id === sanitizedProduct.id);
       if (existingItem) {
-        const newQty = existingItem.quantity + quantity;
-        if (newQty > stockLimit) {
-          showToast(`Cannot add more. Stock limit is ${stockLimit}`);
-          return prev.map(item => 
-            item.id === product.id ? { ...item, quantity: stockLimit } : item
+        const desiredQty = existingItem.quantity + quantity;
+        if (desiredQty > MAX_CART_QTY_PER_ITEM) {
+          showToast(`Maximum ${MAX_CART_QTY_PER_ITEM} units per item`);
+          return prev.map(item =>
+            item.id === sanitizedProduct.id ? { ...item, quantity: MAX_CART_QTY_PER_ITEM } : item
           );
         }
-        return prev.map(item => 
-          item.id === product.id ? { ...item, quantity: newQty } : item
+        return prev.map(item =>
+          item.id === sanitizedProduct.id ? { ...item, quantity: desiredQty } : item
         );
       }
-      const finalQty = Math.min(quantity, stockLimit);
-      return [...prev, { ...product, quantity: finalQty }];
+      const finalQty = Math.min(Math.max(1, quantity), MAX_CART_QTY_PER_ITEM);
+      return [...prev, { ...sanitizedProduct, quantity: finalQty }];
     });
-    showToast(`${product.name} added to cart`);
-    
+    showToast(`${sanitizedProduct.name} added to cart`);
+
     // Play subtle success sound
     try {
       const audio = new Audio('https://assets.mixkit.co/active_storage/sfx/2571/2571-preview.mp3');
       audio.volume = 0.2;
-      audio.play().catch(() => {}); // Catch browser policy blocks
+      audio.play().catch(() => {});
     } catch (e) {}
   };
 
   const updateQuantity = (productId: string, quantity: number) => {
     setCart(prev => prev.map(item => {
       if (item.id === productId) {
-        const stockLimit = getItemStockLimit(item);
+        if (!isCartItemAvailable(item)) {
+          showToast('This item is currently out of stock');
+          return item;
+        }
         const desiredQty = Math.max(1, quantity);
-        const finalQty = Math.min(desiredQty, stockLimit);
-        if (desiredQty > stockLimit) {
-          showToast(`Only ${stockLimit} units available in stock`);
+        const finalQty = Math.min(desiredQty, MAX_CART_QTY_PER_ITEM);
+        if (desiredQty > MAX_CART_QTY_PER_ITEM) {
+          showToast(`Maximum ${MAX_CART_QTY_PER_ITEM} units per item`);
         }
         return { ...item, quantity: finalQty };
       }
@@ -356,35 +370,38 @@ export default function App() {
                   initial={{ opacity: 0, y: 50, x: '-50%' }}
                   animate={{ opacity: 1, y: 0, x: '-50%' }}
                   exit={{ opacity: 0, y: 20, x: '-50%' }}
-                  className="fixed bottom-8 left-1/2 z-[200] bg-[#151619]/90 backdrop-blur-md border border-[#00F0FF]/30 px-6 py-4 rounded-2xl shadow-[0_0_40px_rgba(0,240,255,0.15)] flex items-center gap-4 lg:bottom-12 min-w-[280px]"
+                  className="fixed bottom-8 left-1/2 z-[200] bg-[#151619]/90 backdrop-blur-md border border-[#00F0FF]/30 px-4 sm:px-6 py-3.5 sm:py-4 rounded-2xl shadow-[0_0_40px_rgba(0,240,255,0.15)] flex items-center gap-3 sm:gap-4 lg:bottom-12 w-max max-w-[calc(100vw-2rem)]"
                 >
-                  <div className="w-2 h-2 bg-[#00F0FF] rounded-full animate-pulse shadow-[0_0_10px_#00F0FF]"></div>
-                  <span className="text-xs font-black uppercase tracking-[0.2em] text-white whitespace-nowrap">{toast}</span>
+                  <div className="w-2 h-2 bg-[#00F0FF] rounded-full animate-pulse shadow-[0_0_10px_#00F0FF] shrink-0"></div>
+                  <span className="text-xs font-black uppercase tracking-[0.15em] text-white break-words">{toast}</span>
                 </motion.div>
               )}
             </AnimatePresence>
 
             <main className="pt-20 pb-12">
-              <Routes>
-                <Route path="/" element={<Home />} />
-                <Route path="/shop" element={<Shop />} />
-                <Route path="/product/:id" element={<ProductDetails />} />
-                <Route path="/contact" element={<Contact />} />
-                <Route path="/about" element={<About />} />
-                <Route path="/login" element={<Login />} />
-                <Route path="/profile" element={<Profile />} />
-                <Route path="/checkout" element={<Checkout />} />
-                <Route path="/lookup" element={<CustomerLookup />} />
-                <Route 
-                  path="/admin/*" 
-                  element={isAdmin ? <Admin /> : <Navigate to="/login" />} 
-                />
-              </Routes>
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <Routes>
+                  <Route path="/" element={<Home />} />
+                  <Route path="/shop" element={<Shop />} />
+                  <Route path="/product/:id" element={<ProductDetails />} />
+                  <Route path="/contact" element={<Contact />} />
+                  <Route path="/about" element={<About />} />
+                  <Route path="/login" element={<Login />} />
+                  <Route path="/profile" element={<Profile />} />
+                  <Route path="/checkout" element={<Checkout />} />
+                  <Route path="/lookup" element={<CustomerLookup />} />
+                  <Route 
+                    path="/admin/*" 
+                    element={isAdmin ? <Admin /> : <Navigate to="/login" />} 
+                  />
+                </Routes>
+              </Suspense>
             </main>
             <Footer />
             <ComparisonBar />
             <AISupportHub />
             <CartDrawer isOpen={isCartOpen} onClose={() => setIsCartOpen(false)} />
+            <OfflineIndicator />
           </div>
         </Router>
       </AuthContext.Provider>

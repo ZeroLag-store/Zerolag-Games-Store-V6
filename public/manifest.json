@@ -1,22 +1,45 @@
 {
-  "short_name": "ZeroLag",
+  "id": "/",
   "name": "ZeroLag Games Store",
+  "short_name": "ZeroLag",
   "description": "ZeroLag Games Store is your premium destination for high-speed delivery of digital accounts, last-slot games, instant logins, and secure gaming services.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B0B0F",
+  "theme_color": "#00F0FF",
+  "categories": ["games", "shopping", "entertainment"],
   "icons": [
     {
-      "src": "/assets/zerolag-logo.png",
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
       "type": "image/png",
-      "sizes": "192x192"
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/assets/zerolag-logo.png",
+      "sizes": "512x512",
       "type": "image/png",
-      "sizes": "512x512"
+      "purpose": "any"
     }
-  ],
-  "start_url": "/",
-  "background_color": "#0B0B0F",
-  "theme_color": "#00F0FF",
-  "display": "standalone",
-  "orientation": "portrait"
+  ]
 }

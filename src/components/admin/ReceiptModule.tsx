@@ -111,21 +111,21 @@ Thank you for buying at Zerolag! Keep this info safe.
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Receipts listing & unbilled transactions */}
-      <div className="lg:col-span-1 space-y-6">
+      <div className="lg:col-span-1 space-y-6 min-w-0">
         
         {/* Unbilled Orders quick-actions */}
         {unbilledOrders.length > 0 && (
-          <div className="p-6 bg-[#6C5CE7]/10 rounded-[1.5rem] border border-[#6C5CE7]/35 space-y-4">
+          <div className="p-4 sm:p-6 bg-[#6C5CE7]/10 rounded-2xl sm:rounded-[1.5rem] border border-[#6C5CE7]/35 space-y-4">
             <h4 className="text-[10px] font-black uppercase text-[#6C5CE7] tracking-[0.2em] flex items-center gap-2">
-              <ShieldAlert size={14} /> UNBILLED SETTLEMENTS ({unbilledOrders.length})
+              <ShieldAlert size={14} className="shrink-0" /> UNBILLED SETTLEMENTS ({unbilledOrders.length})
             </h4>
 
-            <div className="space-y-2 max-h-[170px] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[170px] overflow-y-auto pe-1">
               {unbilledOrders.map(ord => (
-                <div key={ord.id} className="flex justify-between items-center p-3 bg-[#0B0B0F] rounded-xl border border-white/5">
-                  <div className="overflow-hidden">
+                <div key={ord.id} className="flex justify-between items-center gap-2 p-3 bg-[#0B0B0F] rounded-xl border border-white/5">
+                  <div className="min-w-0 overflow-hidden">
                     <p className="font-extrabold text-[10px] uppercase truncate text-gray-200">{ord.customerName}</p>
-                    <p className="text-[8px] font-mono text-gray-500">{ord.orderNumber} • {formatPrice(ord.price)}</p>
+                    <p className="text-[8px] font-mono text-gray-500 truncate">{ord.orderNumber} • {formatPrice(ord.price)}</p>
                   </div>
                   <button 
                     onClick={() => handleGenerateReceipt(ord)}
@@ -140,7 +140,7 @@ Thank you for buying at Zerolag! Keep this info safe.
         )}
 
         {/* Search existing receipts */}
-        <div className="p-6 bg-[#151619] rounded-[2rem] border border-white/5 space-y-6">
+        <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-6">
           <div className="space-y-3">
             <h3 className="text-xs font-black uppercase tracking-widest text-[#00F0FF]">INVOICE REGISTRY</h3>
             <div className="relative">
@@ -149,30 +149,30 @@ Thank you for buying at Zerolag! Keep this info safe.
                 placeholder="Search receipt code, name..."
                 value={receiptSearchQuery}
                 onChange={e => setReceiptSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2.5 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs focus:outline-none focus:border-[#00F0FF]"
+                className="w-full ps-9 pe-3 py-2.5 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs focus:outline-none focus:border-[#00F0FF]"
               />
-              <Search className="absolute left-3 top-3 text-gray-500" size={14} />
+              <Search className="absolute start-3 top-3 text-gray-500" size={14} />
             </div>
           </div>
 
-          <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-[400px] overflow-y-auto pe-1">
             {filteredReceipts.length > 0 ? (
               filteredReceipts.map(rec => (
                 <div 
                   key={rec.id}
                   onClick={() => setSelectedReceiptId(rec.id)}
-                  className={`p-4 rounded-xl border transition-all cursor-pointer flex justify-between items-center ${
+                  className={`p-3.5 sm:p-4 rounded-xl border transition-all cursor-pointer flex justify-between items-center gap-2 ${
                     selectedReceiptId === rec.id 
                       ? 'bg-[#00F0FF]/10 border-[#00F0FF]' 
                       : 'bg-white/5 border-white/5 hover:bg-white/10'
                   }`}
                 >
-                  <div className="space-y-0.5 overflow-hidden">
-                    <p className="font-mono text-xs font-black text-[#00F0FF]">{rec.receiptCode}</p>
+                  <div className="space-y-0.5 min-w-0 overflow-hidden">
+                    <p className="font-mono text-xs font-black text-[#00F0FF] truncate">{rec.receiptCode}</p>
                     <h5 className="text-[10px] font-extrabold uppercase truncate text-gray-300">{rec.customerName}</h5>
-                    <p className="text-[9px] font-mono text-gray-500">{rec.slotType}</p>
+                    <p className="text-[9px] font-mono text-gray-500 truncate">{rec.slotType}</p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-end shrink-0">
                     <div className="text-xs font-black text-white">{formatPrice(rec.price)}</div>
                     <div className="text-[8px] font-mono text-gray-400">{new Date(rec.date?.seconds * 1000 || rec.date).toLocaleDateString()}</div>
                   </div>
@@ -186,11 +186,11 @@ Thank you for buying at Zerolag! Keep this info safe.
       </div>
 
       {/* Therm-printer Mockup Details Panel */}
-      <div className="lg:col-span-2">
+      <div className="lg:col-span-2 min-w-0">
         {activeReceipt ? (
           <div className="space-y-6 print:m-0 print:border-none">
             {/* Command Actions layout */}
-            <div className="flex flex-wrap gap-2 justify-end print:hidden">
+            <div className="flex flex-wrap gap-2 justify-start sm:justify-end print:hidden">
               <button 
                 onClick={handlePrint}
                 className="px-4 py-2.5 bg-white/5 border border-white/10 hover:bg-white/10 rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2"
@@ -214,46 +214,46 @@ Thank you for buying at Zerolag! Keep this info safe.
             {/* Print Container mock */}
             <div 
               id="thermal-invoice"
-              className="p-8 bg-white text-black font-mono text-xs border border-gray-200 rounded-[1.5rem] shadow-xl max-w-lg mx-auto space-y-6 print:max-w-none print:shadow-none print:bg-white"
+              className="p-4 sm:p-8 bg-white text-black font-mono text-xs border border-gray-200 rounded-2xl sm:rounded-[1.5rem] shadow-xl max-w-lg mx-auto space-y-6 print:max-w-none print:shadow-none print:bg-white overflow-hidden"
             >
               {/* Header Title */}
               <div className="text-center space-y-1">
                 <Logo className="justify-center mb-2" invertColor={true} />
                 <p className="text-[9px] text-gray-600 uppercase">Interactive Digital Account Distributors</p>
                 <p className="text-[9px] text-gray-600">Cairo, Egypt • Support: +201114763125</p>
-                <p className="text-[9px] text-gray-500 pt-1">***************************************</p>
+                <p className="text-[9px] text-gray-500 pt-1 overflow-hidden">***************************************</p>
               </div>
 
               {/* Meta details */}
               <div className="space-y-1.5 flex flex-col pt-2 select-all">
-                <div className="flex justify-between">
-                  <span>Invc Reference:</span>
-                  <span className="font-bold">{activeReceipt.receiptCode}</span>
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">Invc Reference:</span>
+                  <span className="font-bold text-end break-all">{activeReceipt.receiptCode}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>Billing Date:</span>
-                  <span>{new Date(activeReceipt.date?.seconds * 1000 || activeReceipt.date).toLocaleString()}</span>
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">Billing Date:</span>
+                  <span className="text-end">{new Date(activeReceipt.date?.seconds * 1000 || activeReceipt.date).toLocaleString()}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>Client Name:</span>
-                  <span className="font-bold uppercase">{activeReceipt.customerName}</span>
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">Client Name:</span>
+                  <span className="font-bold uppercase text-end break-words">{activeReceipt.customerName}</span>
                 </div>
-                <p className="text-[9px] text-gray-500 pt-1">---------------------------------------</p>
+                <p className="text-[9px] text-gray-500 pt-1 overflow-hidden">---------------------------------------</p>
               </div>
 
               {/* Items Allocation */}
               <div className="space-y-4 pt-2">
-                <div className="flex justify-between font-bold">
+                <div className="flex justify-between gap-2 font-bold">
                   <span>Line Item Account</span>
-                  <span>Final EGP</span>
+                  <span className="shrink-0">Final EGP</span>
                 </div>
 
-                <div className="flex justify-between text-[11px] items-start">
-                  <div className="max-w-[180px]">
+                <div className="flex justify-between gap-2 text-[11px] items-start">
+                  <div className="min-w-0 max-w-[180px]">
                     <p className="font-bold break-all">{activeReceipt.productName}</p>
                     <p className="text-[9px] text-gray-500 uppercase">{activeReceipt.slotType.replace('_', ' ')} Alloc</p>
                   </div>
-                  <span className="font-extrabold whitespace-nowrap">{formatPrice(activeReceipt.price)}</span>
+                  <span className="font-extrabold whitespace-nowrap shrink-0">{formatPrice(activeReceipt.price)}</span>
                 </div>
                 <p className="text-[9px] text-gray-500 pt-1 border-t border-dashed border-gray-300">---------------------------------------</p>
               </div>

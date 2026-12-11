@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { collection, query, where, getDocs, or } from 'firebase/firestore';
+import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { 
   Search, Key, ShieldCheck, Gamepad2, Copy, Check, Clock, 
-  CheckCircle2, AlertCircle, MessageSquare, ExternalLink, HelpCircle, ChevronRight 
+  CheckCircle2, AlertCircle, MessageSquare, ExternalLink, HelpCircle, ChevronRight, LogIn 
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { formatPrice } from '../lib/utils';
 import { useAuth } from '../App';
+import { useLanguage } from '../contexts/LanguageContext';
+import { apiService } from '../lib/apiService';
+import { Link } from 'react-router-dom';
 
 interface LookupResult {
   id: string;
@@ -30,7 +33,8 @@ interface LookupResult {
 }
 
 export default function CustomerLookup() {
-  const { storeSettings } = useAuth();
+  const { storeSettings, user, isAdmin } = useAuth();
+  const { t, language, isRTL } = useLanguage();
   const [searchTerm, setSearchTerm] = useState('');
   const [results, setResults] = useState<LookupResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -57,101 +61,77 @@ export default function CustomerLookup() {
     setResults([]);
 
     try {
-      const termLower = term.toLowerCase();
-      const rawPhone = term.replace(/[^\d]/g, '');
-      const normPhone = normalizePhone(term);
-
-      const foundMap = new Map<string, LookupResult>();
-
-      // 1. Query Orders Collection
-      const ordersSnap = await getDocs(collection(db, 'orders'));
-      ordersSnap.docs.forEach((docSnap) => {
-        const data = docSnap.data() as any;
-        const oId = (data.orderId || data.orderNumber || docSnap.id || '').toLowerCase();
-        const cPhone = (data.customerPhone || data.phoneNumber || '').toString();
-        const cPhoneNorm = normalizePhone(cPhone);
-        const cEmail = (data.customerEmail || data.userEmail || data.accountEmail || '').toLowerCase();
-        const cName = (data.customerName || '').toLowerCase();
-
-        const matchesOrderId = oId.includes(termLower);
-        const matchesEmail = cEmail.includes(termLower);
-        const matchesPhone = rawPhone.length >= 7 && (cPhone.includes(rawPhone) || (normPhone.length >= 7 && cPhoneNorm.includes(normPhone)));
-        const matchesName = termLower.length >= 4 && cName.includes(termLower);
-
-        if (matchesOrderId || matchesEmail || matchesPhone || matchesName) {
-          const creds = data.deliveredCredentials || 
-            (data.assignedAccountEmail ? `Email: ${data.assignedAccountEmail}\nPassword: ${data.assignedAccountPassword || '••••••••'}` : '');
-
-          foundMap.set(`order_${docSnap.id}`, {
-            id: docSnap.id,
-            type: 'order',
-            orderId: data.orderId || data.orderNumber || `ZLG-${docSnap.id.substring(0, 6).toUpperCase()}`,
-            orderNumber: data.orderNumber,
-            productName: data.productName || data.name || 'Digital Game License',
-            selectedVersion: data.selectedVersion || (data.slotType ? data.slotType.replace('_', ' ') : 'Primary Slot'),
-            status: data.status || 'Pending Payment Verification',
-            price: data.finalPrice || data.price || data.total || 0,
-            createdAt: data.createdAt,
-            credentials: creds,
-            accountEmail: data.assignedAccountEmail || data.accountEmail,
-            accountPassword: data.assignedAccountPassword,
-            customerName: data.customerName,
-            customerEmail: data.customerEmail || data.userEmail,
-            customerPhone: data.customerPhone || data.phoneNumber,
-            paymentMethod: data.paymentMethod,
-            notes: data.notes
-          });
-        }
-      });
-
-      // 2. Query Accounts Collection for legacy / ERP slot assignments
-      const accountsSnap = await getDocs(collection(db, 'accounts'));
-      accountsSnap.docs.forEach((docSnap) => {
-        const acc = docSnap.data() as any;
-        const accPhone = (acc.customerPhone || '').toString();
-        const accPhoneNorm = normalizePhone(accPhone);
-        const accEmail = (acc.email || '').toLowerCase();
-
-        const matchesPhone = rawPhone.length >= 7 && (accPhone.includes(rawPhone) || (normPhone.length >= 7 && accPhoneNorm.includes(normPhone)));
-        
-        let slotMatch = false;
-        if (Array.isArray(acc.slots)) {
-          acc.slots.forEach((s: any) => {
-            const sPhone = (s.assignedCustomerPhone || '').toString();
-            if (rawPhone.length >= 7 && (sPhone.includes(rawPhone) || normalizePhone(sPhone).includes(normPhone))) {
-              slotMatch = true;
-            }
-          });
+      if (user) {
+        // Try backend secure lookup first
+        try {
+          const apiRes = await apiService.lookupOrders(term);
+          if (apiRes && Array.isArray(apiRes.results) && apiRes.results.length > 0) {
+            setResults(apiRes.results);
+            setLoading(false);
+            return;
+          }
+        } catch (apiErr) {
+          // Fall through to Firestore query
         }
 
-        if (matchesPhone || slotMatch) {
-          const key = `acc_${docSnap.id}`;
-          if (!foundMap.has(key)) {
-            foundMap.set(key, {
+        const termLower = term.toLowerCase();
+        const rawPhone = term.replace(/[^\d]/g, '');
+        const normPhone = normalizePhone(term);
+
+        const q = isAdmin 
+          ? collection(db, 'orders') 
+          : query(collection(db, 'orders'), where('userId', '==', user.uid));
+
+        const ordersSnap = await getDocs(q);
+        const found: LookupResult[] = [];
+
+        ordersSnap.docs.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          const oId = (data.orderId || data.orderNumber || docSnap.id || '').toLowerCase();
+          const cPhone = (data.customerPhone || data.phoneNumber || '').toString();
+          const cPhoneNorm = normalizePhone(cPhone);
+          const cEmail = (data.customerEmail || data.userEmail || data.accountEmail || '').toLowerCase();
+          const cName = (data.customerName || '').toLowerCase();
+
+          const matchesOrderId = oId.includes(termLower);
+          const matchesEmail = cEmail.includes(termLower);
+          const matchesPhone = rawPhone.length >= 7 && (cPhone.includes(rawPhone) || (normPhone.length >= 7 && cPhoneNorm.includes(normPhone)));
+          const matchesName = termLower.length >= 4 && cName.includes(termLower);
+
+          if (matchesOrderId || matchesEmail || matchesPhone || matchesName) {
+            const creds = data.deliveredCredentials || 
+              (data.assignedAccountEmail ? `Email: ${data.assignedAccountEmail}\nPassword: ${data.assignedAccountPassword || '••••••••'}` : '');
+
+            found.push({
               id: docSnap.id,
-              type: 'account',
-              orderId: `SLOT-${docSnap.id.substring(0, 6).toUpperCase()}`,
-              productName: acc.productName || acc.email,
-              selectedVersion: acc.type || 'Direct Digital Slot',
-              status: 'Delivered',
-              createdAt: acc.assignedAt || acc.createdAt,
-              credentials: acc.credentials || `Email: ${acc.email}\nPassword: ${acc.password || ''}`,
-              accountEmail: acc.email,
-              accountPassword: acc.password,
-              customerPhone: acc.customerPhone
+              type: 'order',
+              orderId: data.orderId || data.orderNumber || `ZLG-${docSnap.id.substring(0, 6).toUpperCase()}`,
+              orderNumber: data.orderNumber,
+              productName: data.productName || data.name || 'Digital Game License',
+              selectedVersion: data.selectedVersion || (data.slotType ? data.slotType.replace('_', ' ') : 'Primary Slot'),
+              status: data.status || 'Pending Payment Verification',
+              price: data.finalPrice || data.price || data.total || 0,
+              createdAt: data.createdAt,
+              credentials: creds,
+              accountEmail: data.assignedAccountEmail || data.accountEmail,
+              accountPassword: data.assignedAccountPassword,
+              customerName: data.customerName,
+              customerEmail: data.customerEmail || data.userEmail,
+              customerPhone: data.customerPhone || data.phoneNumber,
+              paymentMethod: data.paymentMethod,
+              notes: data.notes
             });
           }
-        }
-      });
+        });
 
-      // Sort by newest first
-      const combined = Array.from(foundMap.values()).sort((a, b) => {
-        const timeA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.createdAt || 0).getTime();
-        const timeB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.createdAt || 0).getTime();
-        return timeB - timeA;
-      });
+        found.sort((a, b) => {
+          const timeA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : new Date(a.createdAt || 0).getTime();
+          const timeB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : new Date(b.createdAt || 0).getTime();
+          return timeB - timeA;
+        });
 
-      setResults(combined);
+        setResults(found);
+      }
     } catch (err) {
       console.error("Account lookup error:", err);
     } finally {
@@ -171,7 +151,7 @@ export default function CustomerLookup() {
     if (s === 'paid') {
       return (
         <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 rounded-full text-[10px] font-black uppercase tracking-wider">
-          <Clock size={12} className="animate-spin" /> Payment Verified (Preparing Dispatch)
+          <Clock size={12} /> Payment Verified (Preparing Dispatch)
         </span>
       );
     }
@@ -192,48 +172,67 @@ export default function CustomerLookup() {
   const whatsAppNumber = storeSettings?.whatsApp || '01114763125';
 
   return (
-    <div className="min-h-[75vh] flex items-center justify-center py-16 px-4 relative overflow-hidden">
+    <div className="min-h-[75vh] flex items-center justify-center py-10 sm:py-16 zl-container relative overflow-hidden">
       {/* Subtle Background Glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] bg-[#00F0FF]/5 rounded-full blur-[140px] pointer-events-none"></div>
 
-      <div className="max-w-4xl w-full space-y-10 relative z-10">
+      <div className="max-w-5xl w-full mx-auto space-y-8 sm:space-y-10 relative z-10">
         
         {/* Header Title */}
         <div className="text-center space-y-3">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-full text-xs font-mono text-[#00F0FF]">
-            <Key size={13} /> ORDER TRACKING & INSTANT CREDENTIALS
+            <Key size={13} /> {t('lookup.title', 'Account & Order Lookup')}
           </div>
-          <h1 className="text-4xl sm:text-5xl font-black uppercase tracking-tight text-white">
-            ACCOUNT <span className="text-[#00F0FF]">RETRIEVAL</span>
+          <h1 className="text-3xl sm:text-5xl font-black uppercase tracking-tight text-white">
+            {language === 'ar' ? 'تتبع الطلبات ' : 'ACCOUNT '}
+            <span className="text-[#00F0FF]">{language === 'ar' ? 'واستلام الحسابات' : 'RETRIEVAL'}</span>
           </h1>
           <p className="text-gray-400 text-xs sm:text-sm max-w-lg mx-auto leading-relaxed">
-            Enter your Phone Number, Order ID (e.g. <span className="font-mono text-white">ZLG-000001</span>), or Email to track your order and retrieve delivered account logins.
+            {t('lookup.subtitle', 'Enter your Phone Number, Order ID (e.g. ZLG-000001), or Email to track your order and retrieve delivered account logins.')}
           </p>
         </div>
 
         {/* Search Bar */}
         <form onSubmit={handleSearch} className="max-w-xl mx-auto">
           <div className="flex flex-col sm:flex-row items-center gap-2 bg-[#151619] p-2 rounded-2xl border border-white/10 shadow-2xl focus-within:border-[#00F0FF]/50 transition-all">
-            <div className="flex items-center flex-1 w-full pl-3">
-              <Search size={18} className="text-gray-500 mr-2 flex-shrink-0" />
+            <div className="flex items-center flex-1 w-full px-3">
+              <Search size={18} className="text-gray-500 me-2 flex-shrink-0" />
               <input 
                 type="text" 
-                placeholder="Phone (010...), Order ID (ZLG-...), or Email..." 
+                placeholder={t('lookup.placeholder', 'Phone (010...), Order ID (ZLG-...), or Email...')} 
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                className="w-full bg-transparent py-3 pr-3 outline-none text-white text-xs sm:text-sm font-medium placeholder:text-gray-600"
+                className="w-full bg-transparent py-3 outline-none text-white text-xs sm:text-sm font-medium placeholder:text-gray-600"
               />
             </div>
             <button 
               type="submit" 
               disabled={loading}
-              className="w-full sm:w-auto px-6 py-3 bg-[#00F0FF] text-black font-black uppercase tracking-wider text-xs rounded-xl hover:bg-[#00D0E0] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full sm:w-auto px-6 py-3 bg-[#00F0FF] text-black font-black uppercase tracking-wider text-xs rounded-xl hover:bg-[#33F3FF] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
               {loading ? <div className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin"></div> : <Key size={15} />}
-              <span>Track & Retrieve</span>
+              <span>{t('lookup.search', 'Track & Retrieve')}</span>
             </button>
           </div>
         </form>
+
+        {!user && (
+          <div className="max-w-xl mx-auto p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3 text-start">
+              <LogIn className="text-amber-400 shrink-0" size={20} />
+              <div className="text-xs">
+                <p className="font-bold text-white uppercase">{language === 'ar' ? 'يُوصى بتسجيل الدخول' : 'Account Authentication Recommended'}</p>
+                <p className="text-gray-400 text-[11px]">{t('lookup.login_prompt', 'Sign in with your email to view your full history of digital licenses and receipts.')}</p>
+              </div>
+            </div>
+            <Link 
+              to="/login"
+              className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-black text-xs font-black uppercase rounded-xl tracking-wider shrink-0 transition-colors"
+            >
+              {t('nav.login', 'Sign In')}
+            </Link>
+          </div>
+        )}
 
         {/* Dynamic Results Display */}
         <AnimatePresence mode="wait">
@@ -297,7 +296,7 @@ export default function CustomerLookup() {
                         </div>
 
                         {item.price !== undefined && item.price > 0 && (
-                          <div className="sm:text-right">
+                          <div className="sm:text-end">
                             <span className="text-[10px] text-gray-500 uppercase font-black tracking-widest block mb-1">Order Amount</span>
                             <div className="text-lg font-mono font-black text-white">
                               {formatPrice(item.price)}

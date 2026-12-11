@@ -6,6 +6,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Connection health check
+    match /test/{docId} {
+      allow read: if true;
+    }
+
     // Helper functions
     function isSignedIn() {
       return request.auth != null;
@@ -16,13 +21,13 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return request.auth != null && (
-        request.auth.token.email == "zerolag0000@gmail.com" ||
-        request.auth.token.email == "osamashsgshfff@gmail.com" ||
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && (
+          request.auth.token.email == "zerolag0000@gmail.com" ||
+          request.auth.token.email == "osamashsgshfff@gmail.com"
+        )) ||
         request.auth.uid == "gnT4haA1tdVYDpzpDzR1TUBA37c2" ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'OWNER', 'MANAGER', 'EMPLOYEE']))
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -81,7 +86,7 @@ service cloud.firestore {
     // Reviews
     match /reviews/{reviewId} {
       allow read: if true;
-      allow create: if isSignedIn() && isValidReview(incoming());
+      allow create: if isSignedIn() && isValidReview(incoming()) && incoming().userId == request.auth.uid;
       allow update: if isAdmin() && isValidReview(incoming());
       allow delete: if isAdmin();
 
@@ -96,19 +101,37 @@ service cloud.firestore {
       }
     }
 
-    // Orders
+    // Orders - Private to order owner and administrators with strict business-logic hardening
     match /orders/{orderId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidOrder(incoming());
+      allow get: if isAdmin() || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid));
+      allow create: if isSignedIn() && isValidOrder(incoming()) && (
+        isAdmin() || (
+          // Authenticated customer creation boundary:
+          (incoming().userId == request.auth.uid || incoming().customerId == request.auth.uid) &&
+          // Initial state status MUST ALWAYS be Pending Payment Verification
+          incoming().status == 'Pending Payment Verification' &&
+          // Forbid client injection of sensitive fulfillment, account, or margin fields
+          !incoming().keys().hasAny(['deliveredCredentials', 'assignedAccountEmail', 'assignedAccountPassword', 'profit', 'costPrice', 'accountId', 'slotId', 'warrantyId']) &&
+          // Financial non-negative sanity validation
+          incoming().finalPrice >= 0 &&
+          (!('quantity' in incoming()) || (incoming().quantity is number && incoming().quantity > 0 && incoming().quantity <= 100)) &&
+          (!('unitPrice' in incoming()) || (incoming().unitPrice is number && incoming().unitPrice >= 0)) &&
+          (!('discount' in incoming()) || (incoming().discount is number && incoming().discount >= 0 && incoming().discount <= 100)) &&
+          (!('total' in incoming()) || (incoming().total is number && incoming().total >= 0))
+        )
+      );
+      // Only administrators can verify payment, change status, assign accounts/credentials, or cancel/refund orders
       allow update: if isAdmin() && isValidOrder(incoming());
+      // Only administrators can delete orders
       allow delete: if isAdmin();
 
       function isValidOrder(data) {
         return (resource != null || (data.keys().hasAll(['status']) || data.keys().hasAll(['orderId', 'finalPrice', 'status']))) &&
                (!('userId' in data) || data.userId is string) &&
                (!('userEmail' in data) || data.userEmail is string) &&
-               (!('total' in data) || data.total is number) &&
-               (!('status' in data) || data.status is string) &&
+               (!('total' in data) || (data.total is number && data.total >= 0)) &&
+               (!('status' in data) || (data.status is string && data.status in ['Pending Payment Verification', 'Pending', 'Paid', 'Delivered', 'Completed', 'Cancelled', 'Refunded'])) &&
                (!('orderNumber' in data) || data.orderNumber is string) &&
                (!('customerId' in data) || data.customerId is string) &&
                (!('customerName' in data) || data.customerName is string) &&
@@ -117,7 +140,7 @@ service cloud.firestore {
                (!('accountEmail' in data) || data.accountEmail is string) &&
                (!('slotId' in data) || data.slotId is string) &&
                (!('slotType' in data) || data.slotType is string) &&
-               (!('price' in data) || data.price is number) &&
+               (!('price' in data) || (data.price is number && data.price >= 0)) &&
                (!('profit' in data) || data.profit is number) &&
                (!('paymentMethod' in data) || data.paymentMethod is string) &&
                (!('warrantyId' in data) || data.warrantyId is string) &&
@@ -126,20 +149,29 @@ service cloud.firestore {
                (!('productId' in data) || data.productId is string) &&
                (!('productName' in data) || data.productName is string) &&
                (!('selectedVersion' in data) || data.selectedVersion is string) &&
-               (!('quantity' in data) || data.quantity is number) &&
-               (!('unitPrice' in data) || data.unitPrice is number) &&
-               (!('discount' in data) || data.discount is number) &&
-               (!('finalPrice' in data) || data.finalPrice is number) &&
+               (!('quantity' in data) || (data.quantity is number && data.quantity > 0)) &&
+               (!('unitPrice' in data) || (data.unitPrice is number && data.unitPrice >= 0)) &&
+               (!('discount' in data) || (data.discount is number && data.discount >= 0 && data.discount <= 100)) &&
+               (!('finalPrice' in data) || (data.finalPrice is number && data.finalPrice >= 0)) &&
                (!('paymentProofUrl' in data) || data.paymentProofUrl is string) &&
+               (!('deliveredCredentials' in data) || data.deliveredCredentials is string) &&
+               (!('assignedAccountEmail' in data) || data.assignedAccountEmail is string) &&
+               (!('assignedAccountPassword' in data) || data.assignedAccountPassword is string) &&
+               (!('receiptText' in data) || data.receiptText is string) &&
+               (!('isWebOrder' in data) || data.isWebOrder is bool) &&
+               (!('hasHardware' in data) || data.hasHardware is bool) &&
+               (!('shippingAddress' in data) || data.shippingAddress is map) &&
+               (!('items' in data) || data.items is list) &&
                (!('createdAt' in data) || data.createdAt is string || data.createdAt is timestamp);
       }
     }
 
-    // Users
+    // Users - Customer profile protection with strict role tampering prevention
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
-      allow create, update: if isOwner(userId) || isAdmin();
+      allow create: if (isOwner(userId) && (!('role' in incoming()) || incoming().role == 'CUSTOMER') && (!('accountStatus' in incoming()) || incoming().accountStatus == 'ACTIVE')) || isAdmin();
+      allow update: if (isOwner(userId) && (!incoming().diff(existing()).affectedKeys().hasAny(['role', 'accountStatus', 'disabled', 'isAdmin', 'isSuperAdmin', 'permissions', 'createdByAdmin', 'createdAt']))) || isAdmin();
       allow delete: if isAdmin();
     }
 
@@ -167,11 +199,9 @@ service cloud.firestore {
       }
     }
 
-    // Accounts
+    // Accounts - Strictly confidential digital credentials restricted to administrators
     match /accounts/{accountId} {
-      allow read: if isSignedIn();
-      allow create, update: if isAdmin() && isValidAccount(incoming());
-      allow delete: if isAdmin();
+      allow read, write: if isAdmin();
 
       function isValidAccount(data) {
         return (resource != null || data.keys().hasAll(['email', 'productId', 'productName', 'region'])) &&
@@ -189,29 +219,36 @@ service cloud.firestore {
       }
     }
 
-    // Customers
+    // Customers - Private CRM records
     match /customers/{customerId} {
-      allow read: if isSignedIn();
-      allow create, update: if isAdmin() && isValidCustomer(incoming());
+      allow get: if isOwner(customerId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if (isOwner(customerId) || isAdmin()) && isValidCustomer(incoming());
+      allow update: if ((isOwner(customerId) && !incoming().diff(existing()).affectedKeys().hasAny(['accountStatus', 'totalSpending', 'orderCount', 'notes'])) || isAdmin()) && isValidCustomer(incoming());
       allow delete: if isAdmin();
 
       function isValidCustomer(data) {
         return (resource != null || data.keys().hasAll(['phoneNumber'])) &&
+               (!('id' in data) || data.id is string) &&
                (!('fullName' in data) || data.fullName is string) &&
+               (!('email' in data) || data.email is string) &&
                (!('phoneNumber' in data) || data.phoneNumber is string) &&
                (!('whatsApp' in data) || data.whatsApp is string) &&
                (!('facebookProfile' in data) || data.facebookProfile is string) &&
                (!('notes' in data) || data.notes is string) &&
+               (!('accountStatus' in data) || data.accountStatus is string) &&
                (!('totalSpending' in data) || data.totalSpending is number) &&
-               (!('orderCount' in data) || data.orderCount is number);
+               (!('orderCount' in data) || data.orderCount is number) &&
+               (!('createdAt' in data) || data.createdAt is string) &&
+               (!('updatedAt' in data) || data.updatedAt is string);
       }
     }
 
-    // Activity Logs
+    // Activity Logs - Immutable audit logs
     match /activity_logs/{logId} {
       allow read: if isAdmin();
       allow create: if isAdmin() && isValidLog(incoming());
-      allow update, delete: if false; // Logs are immutable
+      allow update, delete: if false;
 
       function isValidLog(data) {
         return (resource != null || data.keys().hasAll(['user', 'action', 'entity', 'details', 'date'])) &&
@@ -222,11 +259,12 @@ service cloud.firestore {
       }
     }
 
-    // Receipts
+    // Receipts - Customer can view their own; immutable financial records
     match /receipts/{receiptId} {
-      allow read: if isAdmin();
+      allow get: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
       allow create: if isAdmin() && isValidReceipt(incoming());
-      allow update, delete: if false; // Financial receipts are immutable
+      allow update, delete: if false;
 
       function isValidReceipt(data) {
         return (resource != null || data.keys().hasAll(['receiptCode', 'orderId', 'customerId', 'price', 'date'])) &&
@@ -241,9 +279,10 @@ service cloud.firestore {
       }
     }
 
-    // Warranties
+    // Warranties - Accessible to customer owner or admin
     match /warranties/{warrantyId} {
-      allow read: if isSignedIn();
+      allow get: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
       allow create, update: if isAdmin() && isValidWarranty(incoming());
       allow delete: if isAdmin();
 
@@ -260,9 +299,10 @@ service cloud.firestore {
       }
     }
 
-    // Reservations
+    // Reservations - Accessible to customer owner or admin
     match /reservations/{reservationId} {
-      allow read: if isSignedIn();
+      allow get: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.customerId == request.auth.uid);
       allow create, update: if isAdmin() && isValidReservation(incoming());
       allow delete: if isAdmin();
 
@@ -293,12 +333,11 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Admins (Collection to handle multiple admins and roles)
+    // Admins (Platform administrators and roles)
     match /admins/{userId} {
-      allow get: if isSignedIn();
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() && incoming().role in ['super_admin', 'admin'];
-      allow delete: if isAdmin() && request.auth.uid != userId; // Prevent self-deletion
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && incoming().role in ['SUPER_ADMIN', 'OWNER', 'MANAGER', 'ADMIN', 'EMPLOYEE', 'STAFF', 'super_admin', 'admin'];
+      allow delete: if isAdmin() && request.auth.uid != userId;
     }
 
     // Featured Banners
@@ -340,6 +379,27 @@ service cloud.firestore {
     match /homepage_sections/{sectionId} {
       allow read, get, list: if true;
       allow write, create, update, delete: if isAdmin();
+    }
+
+    // Support Tickets - Private between ticket author and administrators
+    match /support_tickets/{ticketId} {
+      allow get: if isAdmin() || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.email == request.auth.token.email));
+      allow list: if isAdmin() || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.email == request.auth.token.email));
+      allow create: if isValidSupportTicket(incoming());
+      allow update: if isAdmin() || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.email == request.auth.token.email));
+      allow delete: if isAdmin();
+
+      function isValidSupportTicket(data) {
+        return (resource != null || data.keys().hasAll(['category', 'priority', 'description', 'status'])) &&
+               (!('category' in data) || data.category is string) &&
+               (!('priority' in data) || (data.priority in ['Low', 'Medium', 'High', 'low', 'medium', 'high'])) &&
+               (!('email' in data) || data.email is string) &&
+               (!('description' in data) || data.description is string) &&
+               (!('status' in data) || (data.status in ['PENDING', 'IN_PROGRESS', 'SOLVED'])) &&
+               (!('userId' in data) || data.userId is string) &&
+               (!('replies' in data) || data.replies is list) &&
+               (!('createdAt' in data) || data.createdAt is string || data.createdAt is timestamp);
+      }
     }
   }
 }

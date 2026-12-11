@@ -258,6 +258,44 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["title", "imageUrl", "priority", "displayOrder", "isActive"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support inquiries and communications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": { "type": "string" },
+        "email": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "SOLVED"] },
+        "userId": { "type": "string" },
+        "replies": { "type": "array" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["category", "priority", "email", "description", "status"]
+    },
+    "PaymentMethod": {
+      "title": "PaymentMethod",
+      "description": "Store payment gateways and transfer instructions.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "active": { "type": "boolean" },
+        "displayOrder": { "type": "number" }
+      },
+      "required": ["name"]
+    },
+    "HomepageSection": {
+      "title": "HomepageSection",
+      "description": "Customizable homepage content blocks.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "displayOrder": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      }
     }
   },
   "firestore": {
@@ -324,6 +362,18 @@
     "/featured_banners/{bannerId}": {
       "schema": "FeaturedBanner",
       "description": "Promotional sliding banners on storefront."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": "SupportTicket",
+      "description": "Customer support communications."
+    },
+    "/payment_methods/{methodId}": {
+      "schema": "PaymentMethod",
+      "description": "Configured checkout payment channels."
+    },
+    "/homepage_sections/{sectionId}": {
+      "schema": "HomepageSection",
+      "description": "Configurable storefront showcase sections."
     }
   }
 }

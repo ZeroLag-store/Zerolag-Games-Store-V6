@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { Navigate } from 'react-router-dom';
 import { 
   collection, addDoc, getDocs, deleteDoc, doc, updateDoc, 
@@ -11,22 +11,32 @@ import {
   Trash2, Check, X, MessageSquare, CreditCard, Bookmark, Compass, Sliders, Grid, Menu
 } from 'lucide-react';
 
-// Import our modular sub-ERP components
+// Import our modular sub-ERP components lazily for performance and small bundle size
 import Logo from '../components/Logo';
-import DashboardModule from '../components/admin/DashboardModule';
-import InventoryModule from '../components/admin/InventoryModule';
-import CustomerModule from '../components/admin/CustomerModule';
-import OrdersModule from '../components/admin/OrdersModule';
-import ReceiptModule from '../components/admin/ReceiptModule';
-import WarrantyReservationModule from '../components/admin/WarrantyReservationModule';
-import ReportingModule from '../components/admin/ReportingModule';
-import CustomizationModule from '../components/admin/CustomizationModule';
-import DiagnosticsModule from '../components/admin/DiagnosticsModule';
-import BannersModule from '../components/admin/BannersModule';
-import SupportModule from '../components/admin/SupportModule';
-import TaxonomyModule from '../components/admin/TaxonomyModule';
-import PaymentsModule from '../components/admin/PaymentsModule';
-import HomepageSectionsModule from '../components/admin/HomepageSectionsModule';
+const DashboardModule = lazy(() => import('../components/admin/DashboardModule'));
+const InventoryModule = lazy(() => import('../components/admin/InventoryModule'));
+const CustomerModule = lazy(() => import('../components/admin/CustomerModule'));
+const OrdersModule = lazy(() => import('../components/admin/OrdersModule'));
+const ReceiptModule = lazy(() => import('../components/admin/ReceiptModule'));
+const WarrantyReservationModule = lazy(() => import('../components/admin/WarrantyReservationModule'));
+const ReportingModule = lazy(() => import('../components/admin/ReportingModule'));
+const CustomizationModule = lazy(() => import('../components/admin/CustomizationModule'));
+const DiagnosticsModule = lazy(() => import('../components/admin/DiagnosticsModule'));
+const BannersModule = lazy(() => import('../components/admin/BannersModule'));
+const SupportModule = lazy(() => import('../components/admin/SupportModule'));
+const TaxonomyModule = lazy(() => import('../components/admin/TaxonomyModule'));
+const PaymentsModule = lazy(() => import('../components/admin/PaymentsModule'));
+const HomepageSectionsModule = lazy(() => import('../components/admin/HomepageSectionsModule'));
+const AdminAccountsModule = lazy(() => import('../components/admin/AdminAccountsModule'));
+
+function AdminModuleLoader() {
+  return (
+    <div className="py-20 flex flex-col items-center justify-center gap-3">
+      <div className="w-8 h-8 border-2 border-[#00F0FF] border-t-transparent rounded-full animate-spin"></div>
+      <span className="text-[10px] uppercase font-bold tracking-widest text-gray-500">Loading module...</span>
+    </div>
+  );
+}
 
 import { 
   Product, DigitalAccount, Customer, Order, Receipt, 
@@ -36,19 +46,23 @@ import {
 import { useAuth } from '../App';
 import { useLanguage } from '../contexts/LanguageContext';
 import { safeAddDoc, safeUpdateDoc, safeSetDoc, cleanFirestoreData } from '../lib/firestoreUtils';
+import { sanitizeProductForPublicCatalog } from '../lib/productNormalizer';
 
 export default function Admin() {
   const { user, userRole: actualRole, isAdmin } = useAuth();
   const { t } = useLanguage();
   
   // Guard access explicitly
-  if (!user || !isAdmin || (actualRole !== 'OWNER' && actualRole !== 'MANAGER' && actualRole !== 'EMPLOYEE')) {
+  const isAuthorizedRole = ['OWNER', 'SUPER_ADMIN', 'MANAGER', 'ADMIN', 'EMPLOYEE', 'STAFF'].includes(actualRole?.toUpperCase());
+  if (!user || !isAdmin || !isAuthorizedRole) {
     return <Navigate to="/login" replace />;
   }
+  const isStockOwner = user.email?.toLowerCase() === 'zerolag0000@gmail.com' || user.uid === 'gnT4haA1tdVYDpzpDzR1TUBA37c2';
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [userRole, setUserRole] = useState<StaffRole>(actualRole as StaffRole);
   const [isSidebarOpenMobile, setIsSidebarOpenMobile] = useState<boolean>(false);
+  const [showSystemPanels, setShowSystemPanels] = useState<boolean>(false);
 
   // Grouped Navigation menu structure for Left Sidebar
   const navGroups = [
@@ -85,6 +99,7 @@ export default function Admin() {
       title: 'CUSTOMERS',
       items: [
         { id: 'crm', val: 'Client CRM', icon: <Users size={14} /> },
+        { id: 'admin_users', val: 'Staff & Admins', icon: <ShieldCheck size={14} /> },
         { id: 'support', val: 'Claims / Tickets', icon: <MessageSquare size={14} /> },
       ]
     },
@@ -179,7 +194,6 @@ export default function Admin() {
     setRefreshing(true);
     try {
       // Audit Logs (limit to 25 recent for speed)
-      console.log("[ADMIN SERVICE] Syncing non-realtime activity logs...");
       const lSnap = await getDocs(collection(db, 'activity_logs'));
       const logsMapped = lSnap.docs.map(d => ({ id: d.id, ...d.data() }))
         .sort((a: any, b: any) => (b.date?.seconds || 0) - (a.date?.seconds || 0))
@@ -197,7 +211,10 @@ export default function Admin() {
   useEffect(() => {
     // Set up real-time listener for products
     const unsubProducts = onSnapshot(collection(db, 'products'), (snap) => {
-      const pList = snap.docs.map(d => ({ id: d.id, ...d.data() })) as Product[];
+      const pList = snap.docs.map(d => {
+        const raw = { id: d.id, ...d.data() };
+        return isStockOwner ? raw : sanitizeProductForPublicCatalog(raw);
+      }) as Product[];
       setProducts(pList);
     }, (err) => {
       console.error("Realtime products listener failed:", err);
@@ -730,25 +747,27 @@ export default function Admin() {
     p.name?.toLowerCase().includes('playstation plus egypt')
   );
 
+  const anomalyCount = detectedTargetAccounts.length + detectedTargetProducts.length;
+
   return (
-    <div className="w-full max-w-[1720px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 space-y-8 relative">
+    <div className="zl-container pt-4 pb-24 space-y-5 lg:space-y-6 relative">
       {/* Toast alert indicator */}
       {toastMessage && (
-        <div className="fixed top-20 right-8 z-[200] p-4 bg-[#6C5CE7]/90 text-white backdrop-blur border border-[#6C5CE7] rounded-xl flex items-center gap-3 shadow-[0_0_20px_#6C5CE755] animate-bounce">
-          <ShieldCheck size={18} />
-          <span className="text-xs font-black uppercase tracking-wider">{toastMessage}</span>
+        <div className="fixed top-20 end-4 sm:end-8 z-[200] p-3.5 sm:p-4 max-w-[calc(100vw-2rem)] bg-[#6C5CE7]/95 text-white backdrop-blur border border-[#6C5CE7] rounded-xl flex items-center gap-3 shadow-[0_0_20px_#6C5CE755]">
+          <ShieldCheck size={18} className="shrink-0" />
+          <span className="text-xs font-black uppercase tracking-wider break-words">{toastMessage}</span>
         </div>
       )}
 
       {/* Role Simulator and DB synchronizer rail */}
-      <div className="p-4 bg-white/5 border border-white/5 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4">
+      <div className="p-4 bg-white/5 border border-white/5 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-3 sm:gap-4">
         {actualRole === 'OWNER' ? (
-          <div className="flex items-center gap-2">
-            <ShieldAlert size={16} className="text-pink-400" />
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldAlert size={16} className="text-pink-400 shrink-0" />
             <span className="text-xs text-gray-400 uppercase font-bold tracking-wider">
               Simulated Perspective Scope:
             </span>
-            <div className="flex gap-1.5 ml-2">
+            <div className="flex flex-wrap gap-1.5">
               {(['OWNER', 'MANAGER', 'EMPLOYEE'] as StaffRole[]).map((r) => (
                 <button 
                   key={r}
@@ -765,12 +784,12 @@ export default function Admin() {
             </div>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
-            <ShieldCheck size={16} className="text-[#00F0FF]" />
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldCheck size={16} className="text-[#00F0FF] shrink-0" />
             <span className="text-xs text-gray-400 uppercase font-bold tracking-wider">
               Active Staff Scope:
             </span>
-            <span className="px-2.5 py-1 text-[9px] font-black uppercase rounded-lg border bg-[#00F0FF]/10 text-[#00F0FF] border-[#00F0FF]/30 ml-2">
+            <span className="px-2.5 py-1 text-[9px] font-black uppercase rounded-lg border bg-[#00F0FF]/10 text-[#00F0FF] border-[#00F0FF]/30">
               {actualRole}
             </span>
           </div>
@@ -779,243 +798,245 @@ export default function Admin() {
         <button 
           onClick={fetchData}
           disabled={refreshing}
-          className="px-4 py-2 bg-white/5 hover:bg-white/10 text-[9px] font-black uppercase tracking-widest text-gray-300 rounded-lg flex items-center gap-2 border border-white/15 disabled:opacity-50"
+          className="px-4 py-2 bg-white/5 hover:bg-white/10 text-[9px] font-black uppercase tracking-widest text-gray-300 rounded-lg flex items-center gap-2 border border-white/15 disabled:opacity-50 shrink-0"
         >
           <RefreshCcw size={12} className={refreshing ? 'animate-spin text-[#00F0FF]' : ''} />
           {refreshing ? 'Refreshing Real-Time core...' : 'Sync Databases'}
         </button>
       </div>
 
-      {/* Target Purge & Realtime Verification Panel */}
-      <div className="p-6 bg-[#1A1D21] border-2 border-red-500/35 rounded-3xl space-y-6 relative overflow-hidden transition-all shadow-[0_0_25px_rgba(239,68,68,0.15)] text-left">
-        <div className="absolute top-0 right-0 w-48 h-48 bg-red-500/5 rounded-full blur-3xl"></div>
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-white/5 pb-4">
-          <div className="space-y-1">
-            <h3 className="text-sm font-black uppercase tracking-widest text-red-400 font-mono flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
-              STRICT SYSTEM PURGE & VERIFICATION ENGINE
-            </h3>
-            <p className="text-xs text-gray-400 max-w-xl font-medium font-sans">
-              Locating and liquidating seed records from the Firestore database. Click to permanently trigger <code className="text-red-300 font-mono">deleteDoc</code> and immediately verify via <code className="text-green-300 font-mono">getDoc(docRef).exists()</code>.
-            </p>
+      {/* Collapsible Purge & Diagnostics Drawer Bar */}
+      <div className="rounded-2xl border border-white/10 bg-[#151619] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowSystemPanels(prev => !prev)}
+          className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-start hover:bg-white/[0.02] transition-colors cursor-pointer"
+        >
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <ShieldAlert size={16} className={anomalyCount > 0 ? 'text-red-400 shrink-0' : 'text-emerald-400 shrink-0'} />
+            <span className="text-[11px] font-black uppercase tracking-wider text-white font-mono">
+              System Shield & Purge Engine
+            </span>
+            <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase font-mono border ${
+              anomalyCount > 0
+                ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+            }`}>
+              {anomalyCount > 0 ? `${anomalyCount} Anomalies` : '0 Anomalies'}
+            </span>
           </div>
-          <div className="flex flex-wrap gap-2 text-[10px] font-black uppercase font-mono bg-black/40 px-3 py-1.5 rounded-lg border border-white/5">
-            <span className="text-gray-400">STATUS:</span>
-            {detectedTargetAccounts.length === 0 && detectedTargetProducts.length === 0 ? (
-              <span className="text-green-400">SECURE (0 TARGETS DETECTED)</span>
-            ) : (
-              <span className="text-red-400 animate-pulse">{detectedTargetAccounts.length + detectedTargetProducts.length} SYSTEM ANOMALIES FOUND</span>
-            )}
-          </div>
-        </div>
+          <span className="text-[10px] font-mono font-black uppercase text-[#00F0FF] shrink-0">
+            {showSystemPanels ? 'Hide Tools ▲' : 'Inspect Tools ▼'}
+          </span>
+        </button>
 
-        {/* Dynamic Detected Anomalies Area */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-left">
-          {/* Section A: Digital Account Anomalies */}
-          <div className="space-y-3">
-            <h4 className="text-[11px] font-black text-gray-400 tracking-widest uppercase font-mono flex items-center justify-between">
-              <span>A) REGISTERED ACCOUNT TARGETS</span>
-              <span className="px-2 py-0.5 bg-white/5 text-[9px] text-gray-400 rounded-md">{detectedTargetAccounts.length} found</span>
-            </h4>
-
-            {detectedTargetAccounts.length === 0 ? (
-              <div className="p-4 bg-green-500/5 border border-green-500/10 rounded-2xl flex items-center gap-3">
-                <Check className="text-green-400" size={16} />
-                <span className="text-xs text-green-400/90 font-mono uppercase tracking-wider font-bold">Zero Trace of Account Targets</span>
+        {(showSystemPanels || anomalyCount > 0) && (
+          <div className="p-4 sm:p-5 pt-2 space-y-5 border-t border-white/5">
+            {/* Target Purge & Realtime Verification Panel */}
+            <div className="p-4 sm:p-6 bg-[#1A1D21] border border-red-500/30 rounded-2xl space-y-5 relative overflow-hidden text-start">
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-white/5 pb-4">
+                <div className="space-y-1 min-w-0">
+                  <h3 className="text-sm font-black uppercase tracking-widest text-red-400 font-mono flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-red-500 shrink-0"></span>
+                    STRICT SYSTEM PURGE & VERIFICATION ENGINE
+                  </h3>
+                  <p className="text-xs text-gray-400 max-w-xl font-medium font-sans">
+                    Locating and liquidating seed records from the Firestore database. Permanently triggers <code className="text-red-300 font-mono">deleteDoc</code> and verifies via <code className="text-green-300 font-mono">getDoc(docRef).exists()</code>.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 text-[10px] font-black uppercase font-mono bg-black/40 px-3 py-1.5 rounded-lg border border-white/5 shrink-0">
+                  <span className="text-gray-400">STATUS:</span>
+                  {anomalyCount === 0 ? (
+                    <span className="text-green-400">SECURE (0 TARGETS)</span>
+                  ) : (
+                    <span className="text-red-400">{anomalyCount} ANOMALIES FOUND</span>
+                  )}
+                </div>
               </div>
-            ) : (
-              <div className="space-y-3">
-                {detectedTargetAccounts.map(acc => {
-                  const verified = verificationStates[acc.id];
-                  return (
-                    <div key={acc.id} className="p-4 bg-black/50 border border-red-500/20 hover:border-red-500/40 rounded-2xl space-y-3 transition-all relative text-left">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-1">
-                          <div className="text-[11px] font-black text-white font-mono break-all">{acc.email}</div>
-                          <div className="text-[9px] text-pink-400 font-mono uppercase font-bold">{acc.productName}</div>
-                        </div>
-                        <button
-                          onClick={() => performPermanentPurge(acc.id, 'accounts', acc.email)}
-                          className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-[9px] font-black uppercase tracking-wider rounded-lg flex items-center gap-1.5 transition-all shadow-[0_0_10px_rgba(220,38,38,0.25)] hover:scale-105"
-                        >
-                          <Trash2 size={10} /> PURGE
-                        </button>
-                      </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-[9px] font-mono border-t border-white/5 pt-2.5 text-left">
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">DOCUMENT ID</span>
-                          <span className="text-gray-300 select-all font-semibold font-mono">{acc.id}</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">COLLECTION PATH</span>
-                          <span className="text-[#00F0FF] uppercase block font-semibold">/accounts</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">SOURCE FILE</span>
-                          <span className="text-amber-500 block font-semibold font-mono">src/pages/Admin.tsx</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">TIMESTAMP</span>
-                          <span className="text-purple-400 block font-semibold">
-                            {acc.createdAt || 'N/A'}
-                          </span>
-                        </div>
-                      </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-start">
+                <div className="space-y-3 min-w-0">
+                  <h4 className="text-[11px] font-black text-gray-400 tracking-widest uppercase font-mono flex items-center justify-between">
+                    <span>A) REGISTERED ACCOUNT TARGETS</span>
+                    <span className="px-2 py-0.5 bg-white/5 text-[9px] text-gray-400 rounded-md">{detectedTargetAccounts.length} found</span>
+                  </h4>
 
-                      {/* Verification Badge */}
-                      {verified && (
-                        <div className="mt-2 p-2 bg-black border border-white/10 rounded-xl flex items-center justify-between text-[9px] font-mono text-left">
-                          <span className="text-gray-400">VERIFICATION: docSnap.exists()</span>
-                          {verified.exists ? (
-                            <span className="text-red-400 font-black flex items-center gap-1"><X size={10} /> TRUE (EXISTS Error)</span>
-                          ) : (
-                            <span className="text-green-400 font-black flex items-center gap-1"><Check size={10} /> FALSE (DELETED)</span>
-                          )}
-                        </div>
-                      )}
+                  {detectedTargetAccounts.length === 0 ? (
+                    <div className="p-4 bg-green-500/5 border border-green-500/10 rounded-2xl flex items-center gap-3">
+                      <Check className="text-green-400 shrink-0" size={16} />
+                      <span className="text-xs text-green-400/90 font-mono uppercase tracking-wider font-bold">Zero Trace of Account Targets</span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {detectedTargetAccounts.map(acc => {
+                        const verified = verificationStates[acc.id];
+                        return (
+                          <div key={acc.id} className="p-4 bg-black/50 border border-red-500/20 hover:border-red-500/40 rounded-2xl space-y-3 transition-all relative text-start">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="space-y-1 min-w-0">
+                                <div className="text-[11px] font-black text-white font-mono break-all">{acc.email}</div>
+                                <div className="text-[9px] text-pink-400 font-mono uppercase font-bold">{acc.productName}</div>
+                              </div>
+                              <button
+                                onClick={() => performPermanentPurge(acc.id, 'accounts', acc.email)}
+                                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-[9px] font-black uppercase tracking-wider rounded-lg flex items-center gap-1.5 transition-all shrink-0"
+                              >
+                                <Trash2 size={10} /> PURGE
+                              </button>
+                            </div>
 
-          {/* Section B: Product Catalog Anomalies */}
-          <div className="space-y-3">
-            <h4 className="text-[11px] font-black text-gray-400 tracking-widest uppercase font-mono flex items-center justify-between font-bold">
-              <span>B) PRODUCT CATALOG TARGETS</span>
-              <span className="px-2 py-0.5 bg-white/5 text-[9px] text-gray-400 rounded-md">{detectedTargetProducts.length} found</span>
-            </h4>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[9px] font-mono border-t border-white/5 pt-2.5 text-start">
+                              <div className="min-w-0">
+                                <span className="text-gray-500 uppercase block text-[8px] tracking-widest">DOCUMENT ID</span>
+                                <span className="text-gray-300 select-all font-semibold font-mono break-all">{acc.id}</span>
+                              </div>
+                              <div>
+                                <span className="text-gray-500 uppercase block text-[8px] tracking-widest">COLLECTION PATH</span>
+                                <span className="text-[#00F0FF] uppercase block font-semibold">/accounts</span>
+                              </div>
+                            </div>
 
-            {detectedTargetProducts.length === 0 ? (
-              <div className="p-4 bg-green-500/5 border border-green-500/10 rounded-2xl flex items-center gap-3">
-                <Check className="text-green-400" size={16} />
-                <span className="text-xs text-green-400/90 font-mono uppercase tracking-wider font-bold">Zero Trace of Product Targets</span>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {detectedTargetProducts.map(p => {
-                  const verified = verificationStates[p.id];
-                  return (
-                    <div key={p.id} className="p-4 bg-black/50 border border-red-500/20 hover:border-red-500/40 rounded-2xl space-y-3 transition-all relative text-left">
-                      <div className="flex items-start justify-between gap-2 border-b border-white/5 pb-2">
-                        <div className="space-y-0.5">
-                          <div className="text-[11px] font-black text-white font-mono">{p.name}</div>
-                          <div className="text-[9px] text-pink-400 font-mono uppercase font-bold">{p.platform} — {p.category}</div>
-                        </div>
-                        <button
-                          onClick={() => performPermanentPurge(p.id, 'products', p.name)}
-                          className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-[9px] font-black uppercase tracking-wider rounded-lg flex items-center gap-1.5 transition-all shadow-[0_0_10px_rgba(220,38,38,0.25)] hover:scale-105"
-                        >
-                          <Trash2 size={10} /> PURGE
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-[9px] font-mono pt-1 text-left">
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">DOCUMENT ID</span>
-                          <span className="text-gray-300 select-all font-semibold font-mono">{p.id}</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">COLLECTION PATH</span>
-                          <span className="text-[#00F0FF] uppercase block font-semibold">/products</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">SOURCE FILE</span>
-                          <span className="text-amber-500 block font-semibold font-mono">src/pages/Admin.tsx</span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 uppercase block text-[8px] tracking-widest">TIMESTAMP</span>
-                          <span className="text-purple-400 block font-semibold">
-                            {p.createdAt || 'N/A'}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Verification Badge */}
-                      {verified && (
-                        <div className="mt-2 p-2 bg-black border border-white/10 rounded-xl flex items-center justify-between text-[9px] font-mono text-left">
-                          <span className="text-gray-400">VERIFICATION: docSnap.exists()</span>
-                          {verified.exists ? (
-                            <span className="text-red-400 font-black flex items-center gap-1"><X size={10} /> TRUE (EXISTS Error)</span>
-                          ) : (
-                            <span className="text-green-400 font-black flex items-center gap-1"><Check size={10} /> FALSE (DELETED)</span>
-                          )}
-                        </div>
-                      )}
+                            {verified && (
+                              <div className="mt-2 p-2 bg-black border border-white/10 rounded-xl flex items-center justify-between text-[9px] font-mono text-start">
+                                <span className="text-gray-400">VERIFICATION: docSnap.exists()</span>
+                                {verified.exists ? (
+                                  <span className="text-red-400 font-black flex items-center gap-1"><X size={10} /> TRUE (Error)</span>
+                                ) : (
+                                  <span className="text-green-400 font-black flex items-center gap-1"><Check size={10} /> FALSE (DELETED)</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
+                  )}
+                </div>
 
-        {/* Real-time Purge Console / Telemetry Logs */}
-        {purgeLogs.length > 0 && (
-          <div className="p-4 bg-black border border-white/5 rounded-2xl space-y-2 text-left">
-            <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest font-mono block">PURGE OPERATION TELEMETRY LOGGER</span>
-            <div className="max-h-24 overflow-y-auto space-y-1 font-mono text-[9px] text-[#00F0FF]">
-              {purgeLogs.map((log, index) => (
-                <div key={index} className="leading-relaxed">{log}</div>
-              ))}
+                <div className="space-y-3 min-w-0">
+                  <h4 className="text-[11px] font-black text-gray-400 tracking-widest uppercase font-mono flex items-center justify-between">
+                    <span>B) PRODUCT CATALOG TARGETS</span>
+                    <span className="px-2 py-0.5 bg-white/5 text-[9px] text-gray-400 rounded-md">{detectedTargetProducts.length} found</span>
+                  </h4>
+
+                  {detectedTargetProducts.length === 0 ? (
+                    <div className="p-4 bg-green-500/5 border border-green-500/10 rounded-2xl flex items-center gap-3">
+                      <Check className="text-green-400 shrink-0" size={16} />
+                      <span className="text-xs text-green-400/90 font-mono uppercase tracking-wider font-bold">Zero Trace of Product Targets</span>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {detectedTargetProducts.map(p => {
+                        const verified = verificationStates[p.id];
+                        return (
+                          <div key={p.id} className="p-4 bg-black/50 border border-red-500/20 hover:border-red-500/40 rounded-2xl space-y-3 transition-all relative text-start">
+                            <div className="flex items-start justify-between gap-2 border-b border-white/5 pb-2">
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="text-[11px] font-black text-white font-mono break-words">{p.name}</div>
+                                <div className="text-[9px] text-pink-400 font-mono uppercase font-bold">{p.platform} — {p.category}</div>
+                              </div>
+                              <button
+                                onClick={() => performPermanentPurge(p.id, 'products', p.name)}
+                                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-[9px] font-black uppercase tracking-wider rounded-lg flex items-center gap-1.5 transition-all shrink-0"
+                              >
+                                <Trash2 size={10} /> PURGE
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[9px] font-mono pt-1 text-start">
+                              <div className="min-w-0">
+                                <span className="text-gray-500 uppercase block text-[8px] tracking-widest">DOCUMENT ID</span>
+                                <span className="text-gray-300 select-all font-semibold font-mono break-all">{p.id}</span>
+                              </div>
+                              <div>
+                                <span className="text-gray-500 uppercase block text-[8px] tracking-widest">COLLECTION PATH</span>
+                                <span className="text-[#00F0FF] uppercase block font-semibold">/products</span>
+                              </div>
+                            </div>
+
+                            {verified && (
+                              <div className="mt-2 p-2 bg-black border border-white/10 rounded-xl flex items-center justify-between text-[9px] font-mono text-start">
+                                <span className="text-gray-400">VERIFICATION: docSnap.exists()</span>
+                                {verified.exists ? (
+                                  <span className="text-red-400 font-black flex items-center gap-1"><X size={10} /> TRUE (Error)</span>
+                                ) : (
+                                  <span className="text-green-400 font-black flex items-center gap-1"><Check size={10} /> FALSE (DELETED)</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {purgeLogs.length > 0 && (
+                <div className="p-4 bg-black border border-white/5 rounded-2xl space-y-2 text-start">
+                  <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest font-mono block">PURGE OPERATION LOGGER</span>
+                  <div className="max-h-24 overflow-y-auto space-y-1 font-mono text-[9px] text-[#00F0FF]">
+                    {purgeLogs.map((log, index) => (
+                      <div key={index} className="leading-relaxed break-all">{log}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Admin Diagnostics Panel */}
+            <div id="admin-diagnostics-panel" className="p-4 sm:p-6 bg-red-500/5 border border-red-500/15 rounded-2xl space-y-4 relative overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert size={18} className="text-red-400 shrink-0" />
+                  <h3 className="text-xs font-black uppercase tracking-widest text-white font-mono">
+                    SYSTEM DIAGNOSTICS LOGISCOPE
+                  </h3>
+                </div>
+                <span className="px-2 py-0.5 bg-red-500/10 border border-red-500/20 text-red-400 text-[8px] font-black uppercase tracking-widest rounded-full">
+                  REALTIME DEEP DIAGNOSTIC SHIELD
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 pt-1">
+                <div className="p-3.5 bg-black/60 border border-white/5 rounded-xl space-y-1 min-w-0">
+                  <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">UID COORDINATE</span>
+                  <div className="text-[11px] text-white font-mono uppercase tracking-tight break-all font-semibold">
+                    {user?.uid || 'NOT_AUTHENTICATED'}
+                  </div>
+                </div>
+                <div className="p-3.5 bg-black/60 border border-white/5 rounded-xl space-y-1 min-w-0">
+                  <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">SECURITY IDENTITY EMAIL</span>
+                  <div className="text-[12px] text-[#00F0FF] font-mono lowercase tracking-tight break-all font-semibold">
+                    {user?.email || 'N/A'}
+                  </div>
+                </div>
+                <div className="p-3.5 bg-black/60 border border-white/5 rounded-xl space-y-1 min-w-0">
+                  <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">RESOLVED ROLE CAPABILITY</span>
+                  <div className="text-[11px] text-pink-400 font-mono uppercase tracking-tight font-black flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-pink-500 shrink-0"></span>
+                    {actualRole}
+                  </div>
+                </div>
+                <div className="p-3.5 bg-black/60 border border-white/5 rounded-xl space-y-1 min-w-0">
+                  <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">IS_ADMIN METRIC</span>
+                  <div className="text-[11px] font-mono uppercase tracking-tight font-black flex items-center gap-2">
+                    {isAdmin ? (
+                      <>
+                        <span className="w-1.5 h-1.5 rounded-full bg-green-500 shrink-0"></span>
+                        <span className="text-green-400 font-extrabold">TRUE (AUTHORIZED)</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0"></span>
+                        <span className="text-red-500 font-extrabold">FALSE (DENIED)</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
-      </div>
-
-      {/* Admin Diagnostics Panel */}
-      <div id="admin-diagnostics-panel" className="p-6 bg-red-500/5 hover:bg-red-500/10 border border-red-500/15 rounded-3xl space-y-4 relative overflow-hidden transition-all">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-red-500/5 rounded-full blur-2xl"></div>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ShieldAlert size={18} className="text-red-400 animate-pulse" />
-            <h3 className="text-xs font-black uppercase tracking-widest text-white font-mono">
-              SYSTEM DIAGNOSTICS LOGISCOPE
-            </h3>
-          </div>
-          <span className="px-2 py-0.5 bg-red-500/10 border border-red-500/20 text-red-400 text-[8px] font-black uppercase tracking-widest rounded-full">
-            REALTIME DEEP DIAGNOSTIC SHIELD
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-2">
-          <div className="p-4 bg-black/60 border border-white/5 rounded-2xl space-y-1">
-            <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">UID COORDINATE</span>
-            <div className="text-[11px] text-white font-mono uppercase tracking-tight break-all font-semibold">
-              {user?.uid || 'NOT_AUTHENTICATED'}
-            </div>
-          </div>
-          <div className="p-4 bg-black/60 border border-white/5 rounded-2xl space-y-1">
-            <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">SECURITY IDENTITY EMAIL</span>
-            <div className="text-[12px] text-[#00F0FF] font-mono lowercase tracking-tight break-all font-semibold">
-              {user?.email || 'N/A'}
-            </div>
-          </div>
-          <div className="p-4 bg-black/60 border border-white/5 rounded-2xl space-y-1">
-            <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">RESOLVED ROLE CAPABILITY</span>
-            <div className="text-[11px] text-pink-400 font-mono uppercase tracking-tight font-black flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-ping"></span>
-              {actualRole}
-            </div>
-          </div>
-          <div className="p-4 bg-black/60 border border-white/5 rounded-2xl space-y-1">
-            <span className="text-[8px] font-bold text-gray-500 uppercase tracking-widest font-mono">IS_ADMIN METRIC</span>
-            <div className="text-[11px] font-mono uppercase tracking-tight font-black flex items-center gap-2">
-              {isAdmin ? (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500"></span>
-                  <span className="text-green-400 font-extrabold">TRUE (AUTHORIZED)</span>
-                </>
-              ) : (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span>
-                  <span className="text-red-500 font-extrabold">FALSE (DENIED)</span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Mobile/Tablet Operation Console Drawer Trigger */}
@@ -1036,7 +1057,7 @@ export default function Admin() {
       </div>
 
       {/* Master Board Navigation Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[268px_minmax(0,1fr)] gap-6 xl:gap-8 items-start">
         {/* Backdrop for mobile drawer */}
         {isSidebarOpenMobile && (
           <div 
@@ -1045,20 +1066,30 @@ export default function Admin() {
           />
         )}
 
-        {/* Redesigned Left Side Rail Navigation Menu - Premium Wide Layout as Drawer on Mobile */}
+        {/* Redesigned Left Side Rail Navigation Menu - Compact Rail on Desktop, Slide Drawer on Mobile */}
         <div className={`
-          p-6 bg-[#151619] border border-white/5 space-y-6 flex-col shadow-[0_25px_60px_rgba(0,0,0,0.6)]
-          fixed top-0 left-0 bottom-0 w-[290px] max-w-[85vw] z-[100] transition-transform duration-300 transform rounded-r-3xl
-          lg:static lg:w-auto lg:h-auto lg:z-auto lg:rounded-3xl lg:translate-x-0 lg:flex lg:col-span-3 lg:sticky lg:top-24 lg:max-h-[calc(100vh-6rem)]
-          ${isSidebarOpenMobile ? 'translate-x-0 flex' : '-translate-x-full lg:flex hidden'}
+          p-5 sm:p-6 bg-[#151619] border border-white/5 space-y-6 flex-col shadow-[0_25px_60px_rgba(0,0,0,0.6)]
+          fixed top-0 start-0 bottom-0 w-[280px] max-w-[85vw] z-[100] transition-transform duration-300 transform rounded-e-3xl
+          lg:static lg:w-full lg:h-auto lg:z-auto lg:rounded-3xl lg:translate-x-0 rtl:lg:translate-x-0 lg:flex lg:sticky lg:top-24 lg:max-h-[calc(100vh-6rem)]
+          ${isSidebarOpenMobile ? 'translate-x-0 flex' : '-translate-x-full rtl:translate-x-full lg:flex hidden'}
         `}>
-          <Logo className="mb-4 shrink-0 px-2 group" />
+          <div className="flex items-center justify-between gap-2 shrink-0 px-1">
+            <Logo className="group" />
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpenMobile(false)}
+              aria-label="Close operation console menu"
+              className="lg:hidden p-2 rounded-xl bg-white/5 border border-white/10 text-gray-400 hover:text-white transition-colors"
+            >
+              <X size={16} />
+            </button>
+          </div>
           <div className="pb-4 border-b border-white/5 shrink-0 flex items-center justify-between">
             <h2 className="text-[11px] font-black tracking-[0.25em] uppercase text-gray-400">OPERATION CONSOLE</h2>
             <span className="text-[10px] bg-[#00F0FF]/10 text-[#00F0FF] border border-[#00F0FF]/25 px-2 py-0.5 rounded-lg font-mono font-black shadow-[0_0_10px_rgba(0,240,255,0.1)]">ACTIVE</span>
           </div>
  
-          <div className="flex-1 flex flex-col gap-6 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-white/5 scrollbar-track-transparent">
+          <div className="flex-1 flex flex-col gap-6 overflow-y-auto pe-1 scrollbar-thin scrollbar-thumb-white/5 scrollbar-track-transparent">
             {navGroups.map((group) => {
               const isExpanded = expandedGroups[group.title] !== false;
               
@@ -1076,7 +1107,7 @@ export default function Admin() {
                   </button>
                   
                   {isExpanded && (
-                    <div className="flex flex-col gap-2 pl-2 border-l border-white/10">
+                    <div className="flex flex-col gap-2 ps-2 border-s border-white/10">
                       {group.items.map((tab) => {
                         const isCurrent = activeTab === tab.id;
                         return (
@@ -1090,7 +1121,7 @@ export default function Admin() {
                             className={`w-full p-3 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider flex items-center gap-3.5 transition-all duration-300 cursor-pointer ${
                               isCurrent
                                 ? 'bg-[#00F0FF] text-[#0B0B0F] shadow-[0_0_20px_rgba(0,240,255,0.4)] font-black'
-                                : 'text-gray-400 hover:text-[#00F0FF] hover:bg-white/5 hover:translate-x-1.5'
+                                : 'text-gray-400 hover:text-[#00F0FF] hover:bg-white/5 hover:translate-x-1 rtl:hover:-translate-x-1'
                             }`}
                           >
                             <span className={`shrink-0 ${isCurrent ? 'text-[#0B0B0F]' : 'text-[#00F0FF]'}`}>
@@ -1109,176 +1140,187 @@ export default function Admin() {
         </div>
  
         {/* Dynamic Inner views container */}
-        <div className="lg:col-span-9 relative min-w-0 w-full">
-          {activeTab === 'dashboard' && (
-            <DashboardModule 
-              stats={activeStats}
-              recentSales={orders.slice(0, 5)}
-              lowStockAlerts={products.filter(p => p.stockStatus === 'Out of Stock').slice(0, 5)}
-              recentCustomers={customers.slice(0, 5)}
-              activities={activities}
-              onNavigateToTab={(tab) => setActiveTab(tab)}
-            />
-          )}
+        <div className="relative min-w-0 w-full">
+          <Suspense fallback={<AdminModuleLoader />}>
+            {activeTab === 'dashboard' && (
+              <DashboardModule 
+                stats={activeStats}
+                recentSales={orders.slice(0, 5)}
+                lowStockAlerts={products.filter(p => p.stockStatus === 'Out of Stock').slice(0, 5)}
+                recentCustomers={customers.slice(0, 5)}
+                activities={activities}
+                onNavigateToTab={(tab) => setActiveTab(tab)}
+              />
+            )}
 
-           {activeTab === 'digital_logins' && (
-             <InventoryModule 
-               accounts={accounts}
-               products={products}
-               onAddAccount={handleAddAccount}
-               onEditAccount={handleEditAccount}
-               onDeleteAccount={handleDeleteAccount}
-               onBulkUpdateStatus={handleBulkUpdateStatus}
-               onBulkImport={handleBulkImport}
-               onLogActivity={logAuditActivity}
-               showToast={showToast}
-               userRole={userRole}
-               onRefreshData={fetchData}
-               forcedView="digital_logins"
-             />
-           )}
+            {activeTab === 'digital_logins' && (
+              <InventoryModule 
+                accounts={accounts}
+                products={products}
+                onAddAccount={handleAddAccount}
+                onEditAccount={handleEditAccount}
+                onDeleteAccount={handleDeleteAccount}
+                onBulkUpdateStatus={handleBulkUpdateStatus}
+                onBulkImport={handleBulkImport}
+                onLogActivity={logAuditActivity}
+                showToast={showToast}
+                userRole={userRole}
+                onRefreshData={fetchData}
+                forcedView="digital_logins"
+              />
+            )}
 
-           {activeTab === 'game_catalog' && (
-             <InventoryModule 
-               accounts={accounts}
-               products={products}
-               onAddAccount={handleAddAccount}
-               onEditAccount={handleEditAccount}
-               onDeleteAccount={handleDeleteAccount}
-               onBulkUpdateStatus={handleBulkUpdateStatus}
-               onBulkImport={handleBulkImport}
-               onLogActivity={logAuditActivity}
-               showToast={showToast}
-               userRole={userRole}
-               onRefreshData={fetchData}
-               forcedView="game_catalog"
-             />
-           )}
+            {activeTab === 'game_catalog' && (
+              <InventoryModule 
+                accounts={accounts}
+                products={products}
+                onAddAccount={handleAddAccount}
+                onEditAccount={handleEditAccount}
+                onDeleteAccount={handleDeleteAccount}
+                onBulkUpdateStatus={handleBulkUpdateStatus}
+                onBulkImport={handleBulkImport}
+                onLogActivity={logAuditActivity}
+                showToast={showToast}
+                userRole={userRole}
+                onRefreshData={fetchData}
+                forcedView="game_catalog"
+              />
+            )}
 
-           {activeTab === 'hardware_inventory' && (
-             <InventoryModule 
-               accounts={accounts}
-               products={products}
-               onAddAccount={handleAddAccount}
-               onEditAccount={handleEditAccount}
-               onDeleteAccount={handleDeleteAccount}
-               onBulkUpdateStatus={handleBulkUpdateStatus}
-               onBulkImport={handleBulkImport}
-               onLogActivity={logAuditActivity}
-               showToast={showToast}
-               userRole={userRole}
-               onRefreshData={fetchData}
-               forcedView="hardware_inventory"
-             />
-           )}
+            {activeTab === 'hardware_inventory' && (
+              <InventoryModule 
+                accounts={accounts}
+                products={products}
+                onAddAccount={handleAddAccount}
+                onEditAccount={handleEditAccount}
+                onDeleteAccount={handleDeleteAccount}
+                onBulkUpdateStatus={handleBulkUpdateStatus}
+                onBulkImport={handleBulkImport}
+                onLogActivity={logAuditActivity}
+                showToast={showToast}
+                userRole={userRole}
+                onRefreshData={fetchData}
+                forcedView="hardware_inventory"
+              />
+            )}
 
-          {activeTab === 'crm' && (
-            <CustomerModule 
-              customers={customers}
-              orders={orders}
-              warranties={warranties}
-              reservations={reservations}
-              onAddCustomer={handleAddCustomer}
-              onEditCustomer={handleEditCustomer}
-              onDeleteCustomer={handleDeleteCustomer}
-              onLogActivity={logAuditActivity}
-              showToast={showToast}
-              userRole={userRole}
-            />
-          )}
+            {activeTab === 'crm' && (
+              <CustomerModule 
+                customers={customers}
+                orders={orders}
+                warranties={warranties}
+                reservations={reservations}
+                onAddCustomer={handleAddCustomer}
+                onEditCustomer={handleEditCustomer}
+                onDeleteCustomer={handleDeleteCustomer}
+                onLogActivity={logAuditActivity}
+                showToast={showToast}
+                userRole={userRole}
+              />
+            )}
 
-           {activeTab === 'orders' && (
-             <OrdersModule 
-               orders={orders}
-               customers={customers}
-               accounts={accounts}
-               onAddOrder={handleAddOrder}
-               onUpdateOrderStatus={handleUpdateOrderStatus}
-               onDeleteOrder={handleDeleteOrder}
-               onEditOrder={handleEditOrder}
-               onLogActivity={logAuditActivity}
-               showToast={showToast}
-               userRole={userRole}
-             />
-           )}
+            {activeTab === 'admin_users' && (
+              <AdminAccountsModule
+                currentUserEmail={user?.email}
+                userRole={userRole}
+                onLogActivity={logAuditActivity}
+                showToast={showToast}
+              />
+            )}
 
-          {activeTab === 'receipts' && (
-            <ReceiptModule 
-              receipts={receipts}
-              orders={orders}
-              onCreateReceipt={handleCreateReceipt}
-              showToast={showToast}
-            />
-          )}
+            {activeTab === 'orders' && (
+              <OrdersModule 
+                orders={orders}
+                customers={customers}
+                accounts={accounts}
+                onAddOrder={handleAddOrder}
+                onUpdateOrderStatus={handleUpdateOrderStatus}
+                onDeleteOrder={handleDeleteOrder}
+                onEditOrder={handleEditOrder}
+                onLogActivity={logAuditActivity}
+                showToast={showToast}
+                userRole={userRole}
+              />
+            )}
 
-          {activeTab === 'warranties' && (
-            <WarrantyReservationModule 
-              warranties={warranties}
-              reservations={reservations}
-              onTriggerExpiredChecks={handleTriggerExpiredChecks}
-              onUpdateWarrantyStatus={handleUpdateWarrantyStatus}
-              onUpdateReservationStatus={handleUpdateReservationStatus}
-              onLogActivity={logAuditActivity}
-              showToast={showToast}
-            />
-          )}
+            {activeTab === 'receipts' && (
+              <ReceiptModule 
+                receipts={receipts}
+                orders={orders}
+                onCreateReceipt={handleCreateReceipt}
+                showToast={showToast}
+              />
+            )}
 
-          {activeTab === 'reports' && (
-            <ReportingModule 
-              orders={orders}
-              accounts={accounts}
-              showToast={showToast}
-            />
-          )}
+            {activeTab === 'warranties' && (
+              <WarrantyReservationModule 
+                warranties={warranties}
+                reservations={reservations}
+                onTriggerExpiredChecks={handleTriggerExpiredChecks}
+                onUpdateWarrantyStatus={handleUpdateWarrantyStatus}
+                onUpdateReservationStatus={handleUpdateReservationStatus}
+                onLogActivity={logAuditActivity}
+                showToast={showToast}
+              />
+            )}
 
-          {activeTab === 'banners' && (
-            <BannersModule 
-              showToast={showToast}
-              onLogActivity={logAuditActivity}
-            />
-          )}
+            {activeTab === 'reports' && (
+              <ReportingModule 
+                orders={orders}
+                accounts={accounts}
+                showToast={showToast}
+              />
+            )}
 
-          {activeTab === 'support' && (
-            <SupportModule />
-          )}
+            {activeTab === 'banners' && (
+              <BannersModule 
+                showToast={showToast}
+                onLogActivity={logAuditActivity}
+              />
+            )}
 
-          {activeTab === 'taxonomy' && (
-            <TaxonomyModule showToast={showToast} />
-          )}
+            {activeTab === 'support' && (
+              <SupportModule />
+            )}
 
-          {activeTab === 'categories' && (
-            <TaxonomyModule showToast={showToast} forcedTab="categories" />
-          )}
+            {activeTab === 'taxonomy' && (
+              <TaxonomyModule showToast={showToast} />
+            )}
 
-          {activeTab === 'platforms' && (
-            <TaxonomyModule showToast={showToast} forcedTab="platforms" />
-          )}
+            {activeTab === 'categories' && (
+              <TaxonomyModule showToast={showToast} forcedTab="categories" />
+            )}
 
-          {activeTab === 'genres' && (
-            <TaxonomyModule showToast={showToast} forcedTab="genres" />
-          )}
+            {activeTab === 'platforms' && (
+              <TaxonomyModule showToast={showToast} forcedTab="platforms" />
+            )}
 
-          {activeTab === 'collections' && (
-            <TaxonomyModule showToast={showToast} forcedTab="collections" />
-          )}
+            {activeTab === 'genres' && (
+              <TaxonomyModule showToast={showToast} forcedTab="genres" />
+            )}
 
-          {activeTab === 'paymentMethods' && (
-            <PaymentsModule showToast={showToast} />
-          )}
+            {activeTab === 'collections' && (
+              <TaxonomyModule showToast={showToast} forcedTab="collections" />
+            )}
 
-          {activeTab === 'homepageSections' && (
-            <HomepageSectionsModule showToast={showToast} />
-          )}
+            {activeTab === 'paymentMethods' && (
+              <PaymentsModule showToast={showToast} />
+            )}
 
-          {activeTab === 'customization' && (
-            <CustomizationModule 
-              showToast={showToast}
-            />
-          )}
+            {activeTab === 'homepageSections' && (
+              <HomepageSectionsModule showToast={showToast} />
+            )}
 
-          {activeTab === 'diagnostics' && (
-            <DiagnosticsModule />
-          )}
+            {activeTab === 'customization' && (
+              <CustomizationModule 
+                showToast={showToast}
+              />
+            )}
+
+            {activeTab === 'diagnostics' && (
+              <DiagnosticsModule />
+            )}
+          </Suspense>
         </div>
       </div>
     </div>

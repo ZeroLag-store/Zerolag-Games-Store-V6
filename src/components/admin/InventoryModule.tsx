@@ -12,6 +12,8 @@ import { formatPrice } from '../../lib/utils';
 import { useAuth } from '../../App';
 import { motion } from 'framer-motion';
 import { deleteImageHelper } from '../../lib/storageHelper';
+import { getStrictImageOriginStatus } from '../../lib/imageUtils';
+import { ProductImage } from '../ProductImage';
 import { normalizeProductConfig } from '../../lib/productNormalizer';
 import { safeAddDoc, cleanFirestoreData } from '../../lib/firestoreUtils';
 import AccountFormModal from './AccountFormModal';
@@ -71,8 +73,14 @@ export default function InventoryModule({
 
   // --- CATALOG SUB-TAB STATES ---
   const [productSearch, setProductSearch] = useState('');
+  const [imageStatusFilter, setImageStatusFilter] = useState<'all' | 'needs_reupload' | 'cloudinary' | 'missing' | 'r2'>('all');
+  const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
   const [deleteProductTarget, setDeleteProductTarget] = useState<{ id: string, name: string } | null>(null);
+
+  const markImageBroken = (productId: string, isBroken: boolean) => {
+    setBrokenImageIds(prev => (Boolean(prev[productId]) === isBroken ? prev : { ...prev, [productId]: isBroken }));
+  };
   
   // Isolated Product Modal State
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -128,13 +136,36 @@ export default function InventoryModule({
         if (p.category === 'Hardware') return false;
       }
 
+      if (imageStatusFilter !== 'all') {
+        const origin = getStrictImageOriginStatus(p.imageUrl, brokenImageIds[p.id]);
+        if (imageStatusFilter === 'needs_reupload' && origin.status === 'r2') return false;
+        if (imageStatusFilter === 'cloudinary' && origin.status !== 'cloudinary') return false;
+        if (imageStatusFilter === 'missing' && origin.status !== 'missing') return false;
+        if (imageStatusFilter === 'r2' && origin.status !== 'r2') return false;
+      }
+
       if (!term) return true;
       return (p.name || '').toLowerCase().includes(term) ||
              (p.category || '').toLowerCase().includes(term) ||
              (p.subcategory || '').toLowerCase().includes(term) ||
              (p.platform || '').toLowerCase().includes(term);
     });
-  }, [products, forcedView, subTab, productSearch]);
+  }, [products, forcedView, subTab, productSearch, imageStatusFilter, brokenImageIds]);
+
+  const imageMigrationCounts = useMemo(() => {
+    const viewMode = forcedView || (subTab === 'accounts' ? 'digital_logins' : 'game_catalog');
+    const visible = products.filter(p => !p.isDeleted && (viewMode === 'hardware_inventory' ? p.category === 'Hardware' : p.category !== 'Hardware'));
+    let r2 = 0;
+    let cloudinary = 0;
+    let missing = 0;
+    for (const p of visible) {
+      const origin = getStrictImageOriginStatus(p.imageUrl, brokenImageIds[p.id]);
+      if (origin.status === 'r2') r2++;
+      else if (origin.status === 'cloudinary') cloudinary++;
+      else missing++;
+    }
+    return { total: visible.length, r2, cloudinary, missing, needsReupload: cloudinary + missing };
+  }, [products, forcedView, subTab, brokenImageIds]);
 
   const getSlotColorClass = (status: SlotStatus) => {
     switch (status) {
@@ -440,7 +471,7 @@ export default function InventoryModule({
     <div className="space-y-6">
       {/* Tab navigation within ERP Stock Module */}
       {!forcedView && (
-        <div className="border-b border-white/5 pb-2 flex items-center gap-4">
+        <div className="border-b border-white/5 pb-3 flex flex-wrap items-center gap-2 sm:gap-4">
           <button 
             onClick={() => setSubTab('accounts')}
             className={`px-4 py-2 font-black uppercase text-xs tracking-wider rounded-lg flex items-center gap-2 transition-all ${subTab === 'accounts' ? 'bg-[#00F0FF]/15 text-[#00F0FF] border border-[#00F0FF]/25' : 'text-gray-400 hover:text-white'}`}
@@ -459,32 +490,32 @@ export default function InventoryModule({
       {viewMode === 'digital_logins' ? (
         // --- VIEW 1: DIGITAL LOGINS & CONSOLE SLOTS ---
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
             {[
               { label: 'Total Managed Accounts', value: accounts.length, color: 'text-[#00F0FF]' },
               { label: 'Active Games Linked', value: Array.from(new Set(accounts.map(a => a.productId))).length, color: 'text-[#6C5CE7]' },
               { label: 'Registered Egyptian Slots', value: accounts.filter(a => a.region === 'EG').length, color: 'text-green-400' },
               { label: 'Unassigned Accounts', value: accounts.filter(a => !a.productId).length, color: 'text-yellow-500' }
             ].map((item, id) => (
-              <div key={id} className="p-4 bg-[#151619] rounded-xl border border-white/5">
+              <div key={id} className="p-4 bg-[#151619] rounded-xl border border-white/5 min-w-0">
                 <div className="text-[10px] font-black uppercase text-gray-500 tracking-widest">{item.label}</div>
                 <div className={`text-xl font-black ${item.color} mt-1`}>{item.value}</div>
               </div>
             ))}
           </div>
 
-          <div className="p-6 bg-[#151619] rounded-2xl border border-white/5 space-y-4">
+          <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl border border-white/5 space-y-4">
             <div className="flex flex-col lg:flex-row gap-4 items-center justify-between">
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 w-full lg:w-auto flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 w-full lg:w-auto flex-1">
                 <div className="relative">
                   <input 
                     type="text" 
                     placeholder="Search email, console keys..."
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2.5 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs text-white"
+                    className="w-full ps-9 pe-3 py-2.5 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs text-white"
                   />
-                  <Search className="absolute left-3 top-3 text-gray-500" size={14} />
+                  <Search className="absolute start-3 top-3 text-gray-500" size={14} />
                 </div>
 
                 <select
@@ -522,7 +553,7 @@ export default function InventoryModule({
                 </select>
               </div>
 
-              <div className="flex gap-2 w-full lg:w-auto shrink-0 justify-end">
+              <div className="flex flex-wrap gap-2 w-full lg:w-auto shrink-0 justify-start lg:justify-end">
                 <button 
                   onClick={() => { setAccountToEdit(null); setIsAccountModalOpen(true); }}
                   className="px-4 py-2.5 bg-[#00F0FF] text-black rounded-xl font-black uppercase tracking-widest text-[10px] hover:scale-105 transition-transform flex items-center gap-2"
@@ -547,11 +578,11 @@ export default function InventoryModule({
             {selectedAccounts.length > 0 && (
               <div className="p-4 bg-[#00F0FF]/10 rounded-xl border border-[#00F0FF]/25 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#00F0FF] animate-ping"></span>
+                  <span className="w-2 h-2 rounded-full bg-[#00F0FF] shadow-[0_0_8px_#00F0FF]"></span>
                   <span className="text-xs font-black uppercase tracking-wider text-[#00F0FF]">{selectedAccounts.length} Account(s) Selected</span>
                 </div>
                 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <select 
                     value={bulkSlotType}
                     onChange={e => setBulkSlotType(e.target.value as SlotType)}
@@ -584,13 +615,13 @@ export default function InventoryModule({
             )}
           </div>
 
-          <div className="p-6 bg-[#151619] rounded-[2rem] border border-white/5 overflow-hidden">
+          <div className="p-3 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 overflow-hidden">
             {/* Desktop Table: Hidden on mobile screens */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="border-b border-white/5 text-[9px] font-black uppercase tracking-[0.25em] text-gray-500">
-                    <th className="py-4 pl-4">
+                    <th className="py-4 ps-4">
                       <input 
                         type="checkbox" 
                         checked={selectedAccounts.length > 0 && selectedAccounts.length === filteredAccounts.length}
@@ -603,14 +634,14 @@ export default function InventoryModule({
                     <th className="py-4 text-center">PS4 Primary</th>
                     <th className="py-4 text-center">PS5 Primary</th>
                     <th className="py-4 text-center">Secondary Slot</th>
-                    <th className="py-4 pr-4 text-right">Actions</th>
+                    <th className="py-4 pe-4 text-end">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5 text-sm">
                   {filteredAccounts.length > 0 ? (
                     filteredAccounts.map((acc) => (
                       <tr key={acc.id} className="hover:bg-white/[0.02] transition-colors group">
-                        <td className="py-5 pl-4">
+                        <td className="py-5 ps-4">
                           <input 
                             type="checkbox"
                             checked={selectedAccounts.includes(acc.id)}
@@ -672,8 +703,8 @@ export default function InventoryModule({
                           </td>
                         ))}
 
-                        <td className="py-5 pr-4 text-right">
-                          <div className="flex justify-end gap-1 opacity-60 group-hover:opacity-100 transition-opacity">
+                        <td className="py-5 pe-4 text-end">
+                          <div className="flex justify-end gap-1 opacity-100 lg:opacity-75 lg:group-hover:opacity-100 transition-opacity">
                             <button 
                               onClick={() => handleEditClick(acc)}
                               className="p-2 text-gray-400 hover:text-white hover:bg-white/5 rounded-lg"
@@ -754,13 +785,13 @@ export default function InventoryModule({
                     </div>
 
                     {/* Slots Breakdown Container */}
-                    <div className="bg-black/35 rounded-xl px-3 py-2.5 border border-white/5 grid grid-cols-3 gap-2 text-center divide-x divide-white/5">
+                    <div className="bg-black/35 rounded-xl px-3 py-2.5 border border-white/5 grid grid-cols-3 gap-2 text-center divide-x rtl:divide-x-reverse divide-white/5">
                       {[
                         { title: 'PS4 Prim', slot: acc.slots?.find(s => s.slotType === 'PS4_PRIMARY') },
                         { title: 'PS5 Prim', slot: acc.slots?.find(s => s.slotType === 'PS5_PRIMARY') },
                         { title: 'Secondary', slot: acc.slots?.find(s => s.slotType === 'SECONDARY') }
                       ].map((item, idx) => (
-                        <div key={idx} className={idx > 0 ? "pl-2" : ""}>
+                        <div key={idx} className={idx > 0 ? "ps-2" : ""}>
                           <span className="text-[8px] text-gray-500 block uppercase font-black tracking-wider mb-1">{item.title}</span>
                           {item.slot ? (
                             <div className="flex flex-col items-center gap-0.5">
@@ -810,7 +841,7 @@ export default function InventoryModule({
       ) : (
         // --- VIEW 2: GAMES CARD / HARDWARE CATALOG (With Product CRUD & Bulk operations) ---
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
             {(viewMode === 'hardware_inventory' ? [
               { label: 'Total Hardware Items', value: products.filter(p => p.category === 'Hardware').length, color: 'text-[#00F0FF]' },
               { label: 'In Stock Units', value: products.filter(p => p.category === 'Hardware' && p.stockStatus === 'In Stock').length, color: 'text-green-400' },
@@ -822,25 +853,39 @@ export default function InventoryModule({
               { label: 'Out of Stock Licenses', value: products.filter(p => p.stockStatus === 'Out of Stock' && p.category !== 'Hardware').length, color: 'text-red-400' },
               { label: 'Action & RPG Catalog', value: products.filter(p => (((p.category as string) === 'Action' || (p.category as string) === 'RPG' || (p.category as string) === 'Games') && p.category !== 'Hardware')).length, color: 'text-green-400' }
             ]).map((item, id) => (
-              <div key={id} className="p-4 bg-[#151619] rounded-xl border border-white/5">
+              <div key={id} className="p-4 bg-[#151619] rounded-xl border border-white/5 min-w-0">
                 <div className="text-[10px] font-black uppercase text-gray-500 tracking-widest">{item.label}</div>
                 <div className={`text-sm font-black truncate ${item.color} mt-1`}>{item.value}</div>
               </div>
             ))}
           </div>
 
-          <div className="p-6 bg-[#151619] rounded-2xl border border-white/5 space-y-4">
+          <div className="p-4 sm:p-6 bg-[#151619] rounded-2xl border border-white/5 space-y-4">
             <div className="flex flex-col lg:flex-row gap-4 items-center justify-between">
-              
-              <div className="relative flex-1 max-w-md w-full">
-                <input 
-                  type="text" 
-                  placeholder={viewMode === 'hardware_inventory' ? "Quick lookup hardware catalog, model, subcategory..." : "Quick lookup title, platform, category..."}
-                  value={productSearch}
-                  onChange={e => setProductSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs text-white"
-                />
-                <Search className="absolute left-3 top-3 text-gray-500" size={14} />
+              <div className="flex flex-col sm:flex-row gap-3 flex-1 w-full">
+                <div className="relative flex-1 max-w-md w-full">
+                  <input 
+                    type="text" 
+                    placeholder={viewMode === 'hardware_inventory' ? "Quick lookup hardware catalog, model, subcategory..." : "Quick lookup title, platform, category..."}
+                    value={productSearch}
+                    onChange={e => setProductSearch(e.target.value)}
+                    className="w-full ps-9 pe-3 py-2.5 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs text-white"
+                  />
+                  <Search className="absolute start-3 top-3 text-gray-500" size={14} />
+                </div>
+
+                <select
+                  value={imageStatusFilter}
+                  onChange={(e) => setImageStatusFilter(e.target.value as any)}
+                  aria-label="Filter by image storage status"
+                  className="py-2.5 px-3 bg-[#0B0B0F] border border-white/10 rounded-xl text-xs text-white font-semibold"
+                >
+                  <option value="all">All Images ({imageMigrationCounts.total})</option>
+                  <option value="needs_reupload">Needs Re-upload ({imageMigrationCounts.needsReupload})</option>
+                  <option value="cloudinary">Old Cloudinary ({imageMigrationCounts.cloudinary})</option>
+                  <option value="missing">Missing / Broken ({imageMigrationCounts.missing})</option>
+                  <option value="r2">Cloudflare R2 ({imageMigrationCounts.r2})</option>
+                </select>
               </div>
 
               <button 
@@ -849,7 +894,7 @@ export default function InventoryModule({
                   setProductModalDefaultCategory(viewMode === 'hardware_inventory' ? 'Hardware' : 'Games');
                   setIsProductModalOpen(true);
                 }}
-                className="px-6 py-2.5 bg-[#00F0FF] text-black font-black uppercase text-[10px] tracking-widest rounded-xl hover:scale-105 transition-all flex items-center gap-2"
+                className="w-full lg:w-auto justify-center px-6 py-2.5 bg-[#00F0FF] text-black font-black uppercase text-[10px] tracking-widest rounded-xl hover:scale-105 transition-all flex items-center gap-2 shrink-0"
               >
                 <Plus size={14} /> {viewMode === 'hardware_inventory' ? 'Create Hardware Piece' : 'Create Game Product'}
               </button>
@@ -859,13 +904,13 @@ export default function InventoryModule({
             {selectedProducts.length > 0 && (
               <div className="p-5 bg-[#6C5CE7]/10 rounded-2xl border border-[#6C5CE7]/20 space-y-3">
                 <div className="flex items-center gap-2 border-b border-white/5 pb-2">
-                  <span className="w-2.5 h-2.5 bg-[#00F0FF] rounded-full animate-pulse shadow-[0_0_10px_#00F0FF]"></span>
+                  <span className="w-2.5 h-2.5 bg-[#00F0FF] rounded-full shadow-[0_0_10px_#00F0FF] shrink-0"></span>
                   <span className="text-xs font-black uppercase tracking-wider text-white">
                     BULK OPERATIONS WORKBENCH — {selectedProducts.length} GAMES SELECTED
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-6 pt-1">
                   {/* Multiplying */}
                   <div className="space-y-2">
                     <label className="text-[9px] font-black text-gray-400 uppercase tracking-wider">Bulk Pricing Multiplier</label>
@@ -944,14 +989,14 @@ export default function InventoryModule({
           </div>
 
           {/* MASTER CATALOG TABLE */}
-          <div className="p-4 sm:p-6 bg-[#151619] rounded-[2rem] border border-white/5 overflow-hidden">
+          <div className="p-3 sm:p-6 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 overflow-hidden">
             
             {/* Desktop Table: Sizable, Clean layout for scanning on screens >= 768px */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse table-auto">
+              <table className="w-full text-start border-collapse table-auto">
                 <thead>
                   <tr className="border-b border-white/5 text-[10px] font-black uppercase tracking-[0.25em] text-gray-500">
-                    <th className="py-4 pl-4 w-12">
+                    <th className="py-4 ps-4 w-12">
                       <input 
                         type="checkbox"
                         checked={selectedProducts.length > 0 && selectedProducts.length === filteredProducts.length}
@@ -959,7 +1004,7 @@ export default function InventoryModule({
                         className="accent-[#00F0FF] cursor-pointer"
                       />
                     </th>
-                    <th className="py-4 pl-2 min-w-[280px] w-[35%]">{viewMode === 'hardware_inventory' ? 'Hardware Item & Model' : 'Game Product Cover / Core Title'}</th>
+                    <th className="py-4 ps-2 min-w-[280px] w-[35%]">{viewMode === 'hardware_inventory' ? 'Hardware Item & Model' : 'Game Product Cover / Core Title'}</th>
                     <th className="py-4 w-[15%]">Classification</th>
                     {viewMode === 'hardware_inventory' ? (
                       <th className="py-4 text-center w-[15%]">Retail Price</th>
@@ -971,14 +1016,14 @@ export default function InventoryModule({
                       </>
                     )}
                     <th className="py-4 text-center w-[15%]">Stock Index</th>
-                    <th className="py-4 pr-4 text-right w-[18%]">Actions</th>
+                    <th className="py-4 pe-4 text-end w-[18%]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5 text-sm">
                   {filteredProducts.length > 0 ? (
                     filteredProducts.map((p) => (
                       <tr key={p.id} className="hover:bg-white/[0.02]/80 transition-colors group">
-                        <td className="py-5 pl-4">
+                        <td className="py-5 ps-4">
                           <input 
                             type="checkbox"
                             checked={selectedProducts.includes(p.id)}
@@ -987,42 +1032,67 @@ export default function InventoryModule({
                           />
                         </td>
                         
-                        <td className="py-5 pl-2">
-                          <div className="flex items-center gap-4">
-                            <img 
-                              src={p.imageUrl || "https://images.unsplash.com/photo-1627856013091-fed6e4e30025?q=80&w=150"} 
-                              alt={p.name} 
-                              className="w-12 h-15 object-cover rounded-xl bg-[#0b0b0f] border border-white/10 shrink-0 shadow-lg"
-                              referrerPolicy="no-referrer"
-                            />
-                            <div className="min-w-0 pr-2">
-                              <div className="font-extrabold text-white text-[13px] md:text-sm tracking-tight leading-snug uppercase break-words hover:text-[#00F0FF] transition-colors" title={p.name}>
-                                {p.name}
+                        <td className="py-5 ps-2">
+                          {(() => {
+                            const imgOrigin = getStrictImageOriginStatus(p.imageUrl, brokenImageIds[p.id]);
+                            const imgBadgeStyle =
+                              imgOrigin.status === 'r2'
+                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                : imgOrigin.status === 'cloudinary'
+                                  ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                  : 'bg-red-500/15 text-red-400 border-red-500/30';
+                            const imgDotStyle =
+                              imgOrigin.status === 'r2'
+                                ? 'bg-emerald-400'
+                                : imgOrigin.status === 'cloudinary'
+                                  ? 'bg-amber-400'
+                                  : 'bg-red-400';
+
+                            return (
+                              <div className="flex items-center gap-4">
+                                <ProductImage
+                                  src={p.imageUrl}
+                                  alt={p.name}
+                                  compact
+                                  aspectRatio="w-12 h-14"
+                                  paddingClassName="p-1"
+                                  className="rounded-xl border border-white/10 shrink-0 shadow-lg"
+                                  onStatusChange={(s) => markImageBroken(p.id, s === 'error')}
+                                />
+                                <div className="min-w-0 pe-2">
+                                  <div className="font-extrabold text-white text-[13px] md:text-sm tracking-tight leading-snug uppercase break-words hover:text-[#00F0FF] transition-colors" title={p.name}>
+                                    {p.name}
+                                  </div>
+                                  <div className="flex flex-wrap gap-1 items-center mt-1.5">
+                                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[8px] font-black uppercase tracking-wider ${imgBadgeStyle}`}>
+                                      <span className={`w-1.5 h-1.5 rounded-full ${imgDotStyle}`} />
+                                      {imgOrigin.label}
+                                    </span>
+                                    {viewMode === 'hardware_inventory' ? (
+                                      <span className="text-[9px] text-[#00F0FF] uppercase font-black tracking-wider bg-[#00F0FF]/10 px-1.5 py-0.5 rounded">Specs Configured</span>
+                                    ) : (
+                                      <span className="text-[9px] text-gray-400 uppercase font-bold tracking-wider bg-white/5 px-1.5 py-0.5 rounded">{p.platform} Platform</span>
+                                    )}
+                                    {p.featured && (
+                                      <span className="px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded text-[8px] font-black uppercase tracking-wider">
+                                        ★ FEATURED
+                                      </span>
+                                    )}
+                                    {p.isHidden && (
+                                      <span className="px-1.5 py-0.5 bg-orange-500/10 text-orange-400 rounded text-[8px] font-black uppercase tracking-wider">
+                                        Ø HIDDEN
+                                      </span>
+                                    )}
+                                    {p.isArchived && (
+                                      <span className="px-1.5 py-0.5 bg-purple-500/10 text-[#6C5CE7] rounded text-[8px] font-black uppercase tracking-wider">
+                                        ■ ARCHIVED
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                              <div className="flex flex-wrap gap-1 items-center mt-1.5">
-                                {viewMode === 'hardware_inventory' ? (
-                                  <span className="text-[9px] text-[#00F0FF] uppercase font-black tracking-wider bg-[#00F0FF]/10 px-1.5 py-0.5 rounded">Specs Configured</span>
-                                ) : (
-                                  <span className="text-[9px] text-gray-400 uppercase font-bold tracking-wider bg-white/5 px-1.5 py-0.5 rounded">{p.platform} Platform</span>
-                                )}
-                                {p.featured && (
-                                  <span className="px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded text-[8px] font-black uppercase tracking-wider">
-                                    ★ FEATURED
-                                  </span>
-                                )}
-                                {p.isHidden && (
-                                  <span className="px-1.5 py-0.5 bg-orange-500/10 text-orange-400 rounded text-[8px] font-black uppercase tracking-wider">
-                                    Ø HIDDEN
-                                  </span>
-                                )}
-                                {p.isArchived && (
-                                  <span className="px-1.5 py-0.5 bg-purple-500/10 text-[#6C5CE7] rounded text-[8px] font-black uppercase tracking-wider">
-                                    ■ ARCHIVED
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
+                            );
+                          })()}
                         </td>
 
                         <td className="py-5">
@@ -1067,14 +1137,14 @@ export default function InventoryModule({
                           }`}>
                             <span className={`w-1.5 h-1.5 rounded-full ${
                               p.stockStatus === 'In Stock' ? 'bg-green-400' :
-                              p.stockStatus === 'Low Stock' ? 'bg-amber-400 animate-pulse' :
+                              p.stockStatus === 'Low Stock' ? 'bg-amber-400' :
                               'bg-red-500'
                             }`} />
                             {p.stockStatus || 'In Stock'}
                           </span>
                         </td>
 
-                        <td className="py-5 pr-4 text-right">
+                        <td className="py-5 pe-4 text-end">
                           <div className="flex justify-end gap-1.5">
                             <button 
                               onClick={() => handleToggleField(p, 'featured')}
@@ -1151,14 +1221,15 @@ export default function InventoryModule({
                 filteredProducts.map((p) => (
                   <div key={p.id} className="bg-[#1A1C20]/80 rounded-2xl border border-white/5 p-4 space-y-4">
                     <div className="flex gap-4">
-                      <div className="relative shrink-0">
-                        <img 
-                          src={p.imageUrl || "https://images.unsplash.com/photo-1627856013091-fed6e4e30025?q=80&w=150"} 
-                          alt={p.name} 
-                          className="w-16 h-20 object-cover rounded-xl bg-[#0b0b0f] border border-white/10"
-                          referrerPolicy="no-referrer"
-                        />
-                      </div>
+                      <ProductImage
+                        src={p.imageUrl}
+                        alt={p.name}
+                        compact
+                        aspectRatio="w-16 h-20"
+                        paddingClassName="p-1"
+                        className="rounded-xl border border-white/10 shrink-0"
+                        onStatusChange={(s) => markImageBroken(p.id, s === 'error')}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1 mb-1">
                           <span className="text-[9px] text-[#00F0FF] uppercase tracking-wide font-black">
@@ -1176,6 +1247,20 @@ export default function InventoryModule({
                           {p.name}
                         </h4>
                         <div className="flex flex-wrap gap-1.5 items-center mt-2">
+                          {(() => {
+                            const imgOrigin = getStrictImageOriginStatus(p.imageUrl, brokenImageIds[p.id]);
+                            const badgeCls =
+                              imgOrigin.status === 'r2'
+                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                : imgOrigin.status === 'cloudinary'
+                                  ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                  : 'bg-red-500/15 text-red-400 border-red-500/30';
+                            return (
+                              <span className={`px-2 py-0.5 rounded-full border text-[8px] font-black uppercase ${badgeCls}`}>
+                                {imgOrigin.label}
+                              </span>
+                            );
+                          })()}
                           <span className="px-2 py-0.5 rounded-full bg-[#6C5CE7]/10 text-indigo-300 border border-[#6C5CE7]/20 text-[8px] font-black uppercase">
                             {viewMode === 'hardware_inventory' ? (p.subcategory || 'Hardware') : (p.category || 'Games')}
                           </span>
@@ -1194,15 +1279,15 @@ export default function InventoryModule({
                         </div>
                       ) : (
                         <>
-                          <div className="border-r border-white/5 pr-1">
+                          <div className="border-e border-white/5 pe-1">
                             <span className="text-[8px] text-gray-500 block uppercase font-extrabold tracking-wider mb-0.5">PS4 Prim</span>
                             <span className="text-xs font-mono font-black text-green-400 block">{formatPrice(p.pricePS4Primary || 0)}</span>
                           </div>
-                          <div className="border-r border-white/5 px-1">
+                          <div className="border-e border-white/5 px-1">
                             <span className="text-[8px] text-gray-500 block uppercase font-extrabold tracking-wider mb-0.5">PS5 Prim</span>
                             <span className="text-xs font-mono font-black text-[#00F0FF] block">{formatPrice(p.pricePS5Primary || 0)}</span>
                           </div>
-                          <div className="pl-1">
+                          <div className="ps-1">
                             <span className="text-[8px] text-gray-500 block uppercase font-extrabold tracking-wider mb-0.5">PSN Sec</span>
                             <span className="text-xs font-mono font-black text-pink-400 block">{formatPrice(p.priceSecondary || 0)}</span>
                           </div>
@@ -1320,19 +1405,19 @@ export default function InventoryModule({
 
       {/* --- RECOVERY SAFETY CONFIRMATION DELETE DROPDOWN OVERLAY (SOFT VS PERMANENT DELETE) --- */}
       {deleteProductTarget && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/95 backdrop-blur-md animate-fade-in">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4 bg-black/95 backdrop-blur-md animate-fade-in">
           <motion.div
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="w-full max-w-md bg-[#151619] border border-[#ffffff15] rounded-[1.5rem] sm:rounded-[2.5rem] p-4 sm:p-8 space-y-5 sm:space-y-6"
+            className="w-full max-w-md bg-[#151619] border border-[#ffffff15] rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-8 space-y-5 sm:space-y-6 max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center gap-3 text-red-500 border-b border-white/5 pb-4">
-              <AlertTriangle size={24} className="animate-pulse" />
+              <AlertTriangle size={24} className="shrink-0" />
               <h3 className="text-base font-black uppercase tracking-tight">CONFIRM PURGE DIRECTIVE</h3>
             </div>
             <p className="text-xs text-gray-400 font-semibold uppercase leading-relaxed">
               YOU ARE SECURELY ATTEMPTING TO DELETE INVENTORY LEVEL GAME <span className="text-[#00F0FF] font-black">"{deleteProductTarget.name}"</span>. 
-              THIS WILL PERMANENTLY REMOVE THE GAME FROM THE FIRESTORE CATALOG AND ACCORDINGLY ERASE ALL OF ITS IMAGE MEDIA FROM FIREBASE STORAGE.
+              THIS WILL PERMANENTLY REMOVE THE GAME FROM THE FIRESTORE CATALOG AND ERASE ANY UNUSED R2 IMAGES FROM CLOUDFLARE R2 STORAGE.
             </p>
             <div className="space-y-3">
               <button
@@ -1371,7 +1456,7 @@ export default function InventoryModule({
                     showToast(`ERROR: ${err?.message || err}`);
                   }
                 }}
-                className="w-full py-3 bg-red-650/10 border border-red-650/25 text-red-500 font-black uppercase text-xs rounded-xl hover:bg-red-600 hover:text-white transition-all cursor-pointer"
+                className="w-full py-3 bg-red-600/10 border border-red-600/25 text-red-500 font-black uppercase text-xs rounded-xl hover:bg-red-600 hover:text-white transition-all cursor-pointer"
               >
                 Confirm Destructive Purge
               </button>
@@ -1389,11 +1474,11 @@ export default function InventoryModule({
 
       {/* --- CSV IMPORT DIALOG CORE --- */}
       {showImportDialog && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-[#0B0B0F]/90 backdrop-blur-md animate-fade-in">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-[#0B0B0F]/90 backdrop-blur-md animate-fade-in">
           <motion.div 
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="w-full max-w-lg bg-[#151619] border border-white/10 rounded-[1.5rem] sm:rounded-[2.5rem] p-4 sm:p-8 space-y-5 sm:space-y-6"
+            className="w-full max-w-lg bg-[#151619] border border-white/10 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-8 space-y-5 sm:space-y-6 max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex justify-between items-center border-b border-white/5 pb-4">
               <h2 className="text-lg font-black uppercase tracking-tight text-[#00F0FF]">CSV IMPORT TERMINALS MATRIX</h2>

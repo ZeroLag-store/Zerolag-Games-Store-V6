@@ -1,9 +1,15 @@
-
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Check, Minus, Plus, ShoppingCart } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { X, Minus, Plus, SlidersHorizontal } from 'lucide-react';
 import { Product } from '../types';
 import { formatPrice } from '../lib/utils';
-import { useAuth } from '../App';
+import {
+  computeProductPriceSummary,
+  formatPriceRange,
+  formatOriginalPriceRange,
+} from '../lib/productNormalizer';
+import { useLanguage } from '../contexts/LanguageContext';
+import { ProductImage } from './ProductImage';
 
 interface ComparisonModalProps {
   isOpen: boolean;
@@ -12,24 +18,27 @@ interface ComparisonModalProps {
 }
 
 export default function ComparisonModal({ isOpen, onClose, products }: ComparisonModalProps) {
-  const { addToCart } = useAuth();
+  const { language, t } = useLanguage();
+  const isAr = language === 'ar';
 
   if (!isOpen) return null;
 
   const specs = [
-    { label: 'Category', key: 'category' },
-    { label: 'Platform', key: 'platform' },
-    { label: 'Initial Price', key: 'price', format: (v: number) => formatPrice(v) },
-    { label: 'Current Price', key: 'finalPrice' },
-    { label: 'Discount', key: 'discount', format: (v: number) => v > 0 ? `${v}% OFF` : 'No Discount' },
-    { label: 'Status', key: 'stockStatus' },
+    { label: isAr ? 'الفئة' : 'Category', key: 'category' },
+    { label: isAr ? 'المنصة' : 'Platform', key: 'platform' },
+    { label: isAr ? 'السعر الأصلي' : 'Original Price', key: 'originalPrice' },
+    { label: isAr ? 'السعر الحالي' : 'Current Price', key: 'finalPrice' },
+    {
+      label: isAr ? 'الخصم' : 'Discount',
+      key: 'discount',
+      format: (v: number) => (v > 0 ? `${v}%` : isAr ? 'لا يوجد' : 'None'),
+    },
+    { label: isAr ? 'الحالة' : 'Availability', key: 'stockStatus' },
   ];
-
-  const getFinalPrice = (p: Product) => p.discount > 0 ? p.price * (1 - p.discount / 100) : p.price;
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 sm:p-6">
+      <div className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-6">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -39,77 +48,126 @@ export default function ComparisonModal({ isOpen, onClose, products }: Compariso
         />
 
         <motion.div
-          initial={{ scale: 0.9, opacity: 0, y: 20 }}
+          initial={{ scale: 0.94, opacity: 0, y: 16 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 0.9, opacity: 0, y: 20 }}
-          className="relative w-full max-w-6xl bg-[#151619] border border-white/10 rounded-[2.5rem] shadow-[0_50px_100px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col max-h-[90vh]"
+          exit={{ scale: 0.94, opacity: 0, y: 16 }}
+          className="relative w-full max-w-6xl bg-[#151619] border border-white/10 rounded-2xl sm:rounded-[2rem] shadow-[0_40px_90px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[90dvh]"
         >
           {/* Header */}
-          <div className="p-8 border-b border-white/5 flex items-center justify-between bg-gradient-to-r from-[#00F0FF]/5 to-transparent">
-            <div>
-              <h2 className="text-3xl font-black uppercase tracking-tighter">Product Comparison</h2>
-              <p className="text-[10px] font-black uppercase tracking-[0.3em] text-[#00F0FF] mt-1">Side-by-side performance analysis</p>
+          <div className="p-4 sm:p-6 border-b border-white/10 flex items-center justify-between gap-4 bg-gradient-to-r from-[#00F0FF]/5 to-transparent shrink-0">
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl lg:text-3xl font-black uppercase tracking-tight text-white truncate">
+                {isAr ? 'مقارنة المنتجات' : 'Product Comparison'}
+              </h2>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#00F0FF] mt-0.5">
+                {isAr ? 'مقارنة المواصفات والأسعار جنباً إلى جنب' : 'Side-by-side specifications & pricing'}
+              </p>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="w-12 h-12 bg-white/5 hover:bg-white/10 rounded-2xl flex items-center justify-center transition-colors border border-white/10 group"
+              aria-label={isAr ? 'إغلاق' : 'Close comparison'}
+              className="w-11 h-11 bg-white/5 hover:bg-white/10 rounded-xl flex items-center justify-center transition-colors border border-white/10 shrink-0 text-white"
             >
-              <X className="group-hover:rotate-90 transition-transform" />
+              <X size={20} />
             </button>
           </div>
 
           {/* Grid Content */}
-          <div className="flex-1 overflow-x-auto custom-scrollbar">
-            <div className="min-w-[800px] p-8">
-              <table className="w-full text-left border-separate border-spacing-x-4">
+          <div className="flex-1 overflow-auto custom-scrollbar">
+            <div className="min-w-[600px] sm:min-w-[760px] p-4 sm:p-7">
+              <table className="w-full text-start border-separate border-spacing-x-3 sm:border-spacing-x-4">
                 <thead>
                   <tr>
-                    <th className="w-48"></th>
-                    {products.map(product => (
-                      <th key={product.id} className="pb-8">
-                        <div className="space-y-4">
-                          <div className="aspect-square rounded-3xl overflow-hidden border border-white/10">
-                            <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" />
+                    <th className="w-36 sm:w-44" />
+                    {products.map((product) => {
+                      const isHardware = (product.category || '').toLowerCase().includes('hardware');
+                      const displayName = isAr && (product as any).nameAr ? (product as any).nameAr : product.name;
+                      const summary = computeProductPriceSummary(product);
+                      const isAvailable = summary.isAvailable && product.stockStatus !== 'Out of Stock';
+
+                      return (
+                        <th key={product.id} className="pb-6 align-top">
+                          <div className="space-y-3 text-start">
+                            <ProductImage
+                              src={product.imageUrl}
+                              alt={displayName}
+                              fit={isHardware ? 'contain' : 'cover'}
+                              aspectRatio="aspect-[2/3]"
+                              paddingClassName={isHardware ? 'p-3' : ''}
+                              className="rounded-xl border border-white/10"
+                            />
+                            <div className="space-y-2">
+                              <h3 className="text-xs sm:text-sm font-extrabold text-white line-clamp-2 min-h-[2.25rem]">
+                                {displayName}
+                              </h3>
+                              <Link
+                                to={`/product/${product.id}`}
+                                onClick={onClose}
+                                className={`w-full py-2.5 px-3 rounded-xl text-[11px] font-black uppercase tracking-wider transition-colors flex items-center justify-center gap-1.5 ${
+                                  isAvailable
+                                    ? 'bg-[#00F0FF] text-[#0B0B0F] hover:bg-[#33F3FF]'
+                                    : 'bg-white/5 text-gray-300 border border-white/10 hover:bg-white/10'
+                                }`}
+                              >
+                                {isAvailable && <SlidersHorizontal size={13} />}
+                                <span>
+                                  {isAvailable
+                                    ? t('product.choose_options', 'Choose Options')
+                                    : t('product.unavailable', 'Unavailable')}
+                                </span>
+                              </Link>
+                            </div>
                           </div>
-                          <div className="space-y-1">
-                            <h3 className="text-sm font-black uppercase tracking-tight line-clamp-2 min-h-[2.5rem]">{product.name}</h3>
-                            <button
-                              onClick={() => {
-                                addToCart(product);
-                                onClose();
-                              }}
-                              className="w-full py-2.5 bg-[#00F0FF] text-[#0B0B0F] rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-white transition-colors flex items-center justify-center gap-2"
-                            >
-                              <ShoppingCart size={12} />
-                              Add to cart
-                            </button>
-                          </div>
-                        </div>
-                      </th>
-                    ))}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
-                <tbody className="space-y-2">
+                <tbody>
                   {specs.map((spec, idx) => (
                     <tr key={spec.key} className={idx % 2 === 0 ? 'bg-white/[0.02]' : ''}>
-                      <td className="py-4 px-4 rounded-l-2xl">
-                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500">{spec.label}</span>
+                      <td className="py-3.5 px-3 rounded-s-xl">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                          {spec.label}
+                        </span>
                       </td>
-                      {products.map(product => {
-                        let value = (product as any)[spec.key];
-                        if (spec.key === 'finalPrice') value = formatPrice(getFinalPrice(product));
-                        if (spec.format) value = spec.format(value);
+                      {products.map((product) => {
+                        const summary = computeProductPriceSummary(product);
+                        const isAvailable = summary.isAvailable && product.stockStatus !== 'Out of Stock';
+                        let value: any = (product as any)[spec.key];
+
+                        if (spec.key === 'originalPrice') {
+                          const origRange = formatOriginalPriceRange(summary, formatPrice);
+                          value = origRange || formatPriceRange(summary, formatPrice, t('product.unavailable', 'Unavailable'));
+                        } else if (spec.key === 'finalPrice') {
+                          value = formatPriceRange(summary, formatPrice, t('product.unavailable', 'Unavailable'));
+                        } else if (spec.format) {
+                          value = spec.format(value);
+                        }
 
                         return (
-                          <td key={product.id} className="py-4 px-4 text-xs font-bold uppercase tracking-wide">
+                          <td key={product.id} className="py-3.5 px-3 text-xs font-bold text-gray-200">
                             {spec.key === 'stockStatus' ? (
-                              <span className={`flex items-center gap-2 ${value === 'In Stock' ? 'text-green-500' : 'text-red-500'}`}>
-                                {value === 'In Stock' ? <Plus size={12} className="rotate-45" /> : <Minus size={12} />}
-                                {value}
+                              <span
+                                className={`inline-flex items-center gap-1.5 ${
+                                  isAvailable ? 'text-emerald-400' : 'text-red-400'
+                                }`}
+                              >
+                                {isAvailable ? (
+                                  <Plus size={12} className="rotate-45" />
+                                ) : (
+                                  <Minus size={12} />
+                                )}
+                                <span>
+                                  {isAvailable
+                                    ? t('product.in_stock', 'In Stock')
+                                    : t('product.out_of_stock', 'Out of Stock')}
+                                </span>
                               </span>
                             ) : (
-                              <span className={spec.key === 'finalPrice' ? 'text-[#00F0FF] text-lg font-black' : ''}>
-                                {value}
+                              <span className={spec.key === 'finalPrice' ? 'text-[#00F0FF] text-sm sm:text-base font-black tabular-nums' : 'tabular-nums'}>
+                                {value || '—'}
                               </span>
                             )}
                           </td>
@@ -118,13 +176,15 @@ export default function ComparisonModal({ isOpen, onClose, products }: Compariso
                     </tr>
                   ))}
                   <tr>
-                    <td className="py-8 px-4">
-                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-500">Overview</span>
+                    <td className="py-5 px-3 align-top">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                        {isAr ? 'نظرة عامة' : 'Overview'}
+                      </span>
                     </td>
-                    {products.map(product => (
-                      <td key={product.id} className="py-8 px-4 align-top">
-                        <p className="text-[10px] text-gray-400 leading-relaxed max-w-[200px]">
-                          {product.description}
+                    {products.map((product) => (
+                      <td key={product.id} className="py-5 px-3 align-top">
+                        <p className="text-xs text-gray-400 leading-relaxed max-w-[220px] font-normal line-clamp-4">
+                          {product.description || '—'}
                         </p>
                       </td>
                     ))}
@@ -135,12 +195,13 @@ export default function ComparisonModal({ isOpen, onClose, products }: Compariso
           </div>
 
           {/* Footer */}
-          <div className="p-6 border-t border-white/5 bg-[#0B0B0F]/50 flex justify-end">
+          <div className="p-4 sm:p-5 border-t border-white/10 bg-[#0B0B0F]/60 flex justify-end shrink-0">
             <button
+              type="button"
               onClick={onClose}
-              className="px-8 py-3 bg-white/5 hover:bg-white/10 rounded-xl font-black uppercase text-[10px] tracking-widest transition-colors border border-white/10"
+              className="px-6 py-2.5 bg-white/5 hover:bg-white/10 rounded-xl font-bold uppercase text-xs tracking-wider transition-colors border border-white/10 text-white"
             >
-              Close Analyzer
+              {isAr ? 'إغلاق المقارنة' : 'Close'}
             </button>
           </div>
         </motion.div>

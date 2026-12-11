@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="48%" r="50%">
+      <stop offset="0%" stop-color="#00F0FF" stop-opacity="0.22" />
+      <stop offset="60%" stop-color="#00F0FF" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="brandLinear" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="70%" stop-color="#E2E8F0" />
+      <stop offset="100%" stop-color="#00F0FF" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="512" height="512" rx="92.16" fill="#0B0B0F" />
+  
+  <!-- Subtle border highlight -->
+  <rect x="2" y="2" width="508" height="508" rx="92.16" fill="none" stroke="#00F0FF" stroke-opacity="0.3" stroke-width="2" />
+
+  <!-- Ambient radial cyan glow behind controller -->
+  <circle cx="256" cy="235.52" r="194.56" fill="url(#bgGlow)" />
+
+  <!-- ZeroLag Handcrafted Vector Controller -->
+  
+    <g transform="translate(107.52000000000001, 139.008) scale(2.9696)">
+      <!-- Glow effect -->
+      <filter id="controllerGlow" x="-20%" y="-20%" width="140%" height="140%">
+        <feGaussianBlur stdDeviation="3" result="blur" />
+        <feMerge>
+          <feMergeNode in="blur" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+
+      <!-- Controller definition -->
+      <defs>
+        <linearGradient id="controllerGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#FFFFFF" />
+          <stop offset="100%" stop-color="#E2E8F0" />
+        </linearGradient>
+
+        <linearGradient id="cyanAccent" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#00F0FF" />
+          <stop offset="100%" stop-color="#0080FF" />
+        </linearGradient>
+
+        <mask id="controllerHoles">
+          <rect x="0" y="0" width="100" height="65" fill="#FFFFFF" />
+          <!-- D-Pad (Left side) -->
+          <rect x="17" y="27" width="14" height="4" rx="1" fill="#000000" />
+          <rect x="22" y="22" width="4" height="14" rx="1" fill="#000000" />
+          <circle cx="24" cy="29" r="1.2" fill="#FFFFFF" />
+
+          <!-- Three Micro Indicator Lights (Center top row) -->
+          <rect x="41" y="20" width="3" height="3" rx="0.5" fill="#000000" />
+          <rect x="48.5" y="20" width="3" height="3" rx="0.5" fill="#000000" />
+          <rect x="56" y="20" width="3" height="3" rx="0.5" fill="#000000" />
+
+          <!-- Select and Start buttons (Center) -->
+          <rect x="40" y="32" width="7" height="3.5" rx="1.5" transform="rotate(-15 40 32)" fill="#000000" />
+          <rect x="53" y="30" width="7" height="3.5" rx="1.5" transform="rotate(-15 53 30)" fill="#000000" />
+
+          <!-- Jumbo Action Button / Thumbstick Group (Right side) -->
+          <circle cx="74" cy="29" r="9" fill="#000000" />
+          <circle cx="74" cy="29" r="6.2" fill="#FFFFFF" />
+          <circle cx="74" cy="29" r="2.8" fill="#000000" />
+        </mask>
+      </defs>
+
+      <!-- Top Cartridge bar/slot connector -->
+      <rect x="36" y="2" width="28" height="5" rx="1.5" fill="url(#cyanAccent)" />
+      <rect x="42" y="6" width="3" height="4" fill="url(#cyanAccent)" />
+      <rect x="55" y="6" width="3" height="4" fill="url(#cyanAccent)" />
+
+      <!-- Main Controller Body -->
+      <path
+        d="M 22,10 
+           C 22,10 32,9 50,9 
+           C 68,9 78,10 78,10 
+           C 88,10 97,18 97,30 
+           C 97,43 83,55 75,55 
+           C 69,55 62,44 50,44 
+           C 38,44 31,55 25,55 
+           C 17,55 3,43 3,30 
+           C 3,18 12,10 22,10 Z"
+        fill="url(#controllerGrad)"
+        mask="url(#controllerHoles)"
+      />
+    </g>
+  
+
+  <!-- ZEROLAG brand text below controller -->
+  <text 
+    x="256" 
+    y="430.08" 
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" 
+    font-weight="900" 
+    font-size="45.056" 
+    letter-spacing="6.144" 
+    text-anchor="middle" 
+    fill="url(#brandLinear)"
+  >ZERO<tspan fill="#00F0FF">LAG</tspan></text>
+</svg>

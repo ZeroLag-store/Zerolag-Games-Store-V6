@@ -1,295 +1,324 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
-import { db } from '../firebase';
 import { formatPrice } from '../lib/utils';
-import { 
-  Phone, ShieldCheck, Zap, Info, ChevronLeft, ShoppingCart, MessageSquare, 
-  Heart, Check, Plus, Minus, Star, Monitor, Gamepad2, Layers, Tag, CheckCircle2, AlertTriangle
+import {
+  Phone,
+  ShieldCheck,
+  Zap,
+  Info,
+  ChevronLeft,
+  ChevronRight,
+  ShoppingCart,
+  MessageSquare,
+  Heart,
+  Check,
+  Plus,
+  Minus,
+  Monitor,
+  Gamepad2,
+  Layers,
+  AlertTriangle,
+  Maximize2,
+  X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../App';
+import { useLanguage } from '../contexts/LanguageContext';
 import ReviewSection from '../components/ReviewSection';
-import { normalizeProductConfig, NormalizedProductStructure } from '../lib/productNormalizer';
+import { ProductImage } from '../components/ProductImage';
+import ProductCarousel from '../components/ProductCarousel';
+import { normalizeProductConfig, NormalizedProductStructure, sanitizeProductForPublicCatalog } from '../lib/productNormalizer';
+import { apiService } from '../lib/apiService';
+import { normalizeImageUrl } from '../lib/imageUtils';
 
 export default function ProductDetails() {
   const { id } = useParams();
   const { wishlist, toggleWishlist, addToCart, cart, storeSettings } = useAuth();
+  const { t, language, isRTL } = useLanguage();
+  const isAr = language === 'ar';
+
   const [product, setProduct] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isAdded, setIsAdded] = useState(false);
   const [quantity, setQuantity] = useState(1);
+  const [activeMediaUrl, setActiveMediaUrl] = useState<string>('');
+  const [backdropError, setBackdropError] = useState(false);
+  const [lightboxError, setLightboxError] = useState(false);
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [relatedProducts, setRelatedProducts] = useState<any[]>([]);
 
-  // Digital accounts live slot counts for real-time verification
-  const [dbSlotStock, setDbSlotStock] = useState<{
-    PS5_PRIMARY?: number;
-    PS5_SECONDARY?: number;
-    PS4_PRIMARY?: number;
-    PS4_SECONDARY?: number;
-  }>({});
-
-  // Normalized product representation
   const normalized: NormalizedProductStructure = useMemo(() => {
     return normalizeProductConfig(product);
   }, [product]);
 
-  // Selected Platform (for Game Category: 'PlayStation' | 'PC' | 'Xbox')
   const [selectedPlatform, setSelectedPlatform] = useState<'PlayStation' | 'PC' | 'Xbox'>('PlayStation');
-
-  // Selected Variant / Edition / Slot
-  // For PlayStation: { generation: 'PS5' | 'PS4', purchaseType: 'Primary' | 'Secondary' }
   const [selectedPSGen, setSelectedPSGen] = useState<'PS5' | 'PS4'>('PS5');
   const [selectedPSType, setSelectedPSType] = useState<'Primary' | 'Secondary'>('Primary');
-
-  // For PC Editions
   const [selectedPCEditionId, setSelectedPCEditionId] = useState<string>('');
-
-  // For Xbox Editions
   const [selectedXboxEditionId, setSelectedXboxEditionId] = useState<string>('');
-
-  // For Top-Up & Gift Card Denominations
   const [selectedPackageId, setSelectedPackageId] = useState<string>('');
-
-  // For Subscription Plans
   const [selectedSubPlanId, setSelectedSubPlanId] = useState<string>('');
 
-  // Synchronize initial selections when product changes
+  // Gallery images list (main cover + unique valid galleryImages, normalized)
+  const galleryList = useMemo(() => {
+    if (!product) return [];
+    const candidates = [
+      normalizeImageUrl(product.imageUrl),
+      ...(Array.isArray(product.galleryImages)
+        ? product.galleryImages.map((u: unknown) => (typeof u === 'string' ? normalizeImageUrl(u) : ''))
+        : []),
+    ].filter(Boolean);
+    return Array.from(new Set(candidates));
+  }, [product]);
+
+  const activeMediaIndex = Math.max(
+    0,
+    galleryList.findIndex((u) => u === (activeMediaUrl || normalizeImageUrl(product?.imageUrl)))
+  );
+
+  // Synchronize initial selections when product changes (prefer enabled AND in-stock variants)
   useEffect(() => {
     if (!product) return;
+    setBackdropError(false);
+    setLightboxError(false);
+    setActiveMediaUrl(normalizeImageUrl(product.imageUrl));
 
-    // Platform init
+    const ps = normalized.gameConfig.playstation;
+    const hasAvailablePS =
+      ps.enabled &&
+      ((ps.ps5.enabled && ((ps.ps5.primary.enabled && ps.ps5.primary.inStock) || (ps.ps5.secondary.enabled && ps.ps5.secondary.inStock))) ||
+       (ps.ps4.enabled && ((ps.ps4.primary.enabled && ps.ps4.primary.inStock) || (ps.ps4.secondary.enabled && ps.ps4.secondary.inStock))));
+    const hasAvailablePC = normalized.gameConfig.pc.enabled && normalized.gameConfig.pc.editions.some((e) => e.inStock);
+    const hasAvailableXbox = normalized.gameConfig.xbox.enabled && normalized.gameConfig.xbox.editions.some((e) => e.inStock);
+
     if (normalized.activePlatforms.length > 0) {
-      if (!normalized.activePlatforms.includes(selectedPlatform)) {
-        setSelectedPlatform(normalized.activePlatforms[0]);
+      let initialPlat = normalized.activePlatforms[0];
+      if (normalized.activePlatforms.includes('PlayStation') && hasAvailablePS) {
+        initialPlat = 'PlayStation';
+      } else if (normalized.activePlatforms.includes('PC') && hasAvailablePC) {
+        initialPlat = 'PC';
+      } else if (normalized.activePlatforms.includes('Xbox') && hasAvailableXbox) {
+        initialPlat = 'Xbox';
       }
+      setSelectedPlatform(initialPlat);
     }
 
-    // PlayStation Gen & Type init
-    const ps = normalized.gameConfig.playstation;
     if (ps.enabled) {
-      if (ps.ps5.enabled) {
+      if (ps.ps5.enabled && ((ps.ps5.primary.enabled && ps.ps5.primary.inStock) || (ps.ps5.secondary.enabled && ps.ps5.secondary.inStock) || !ps.ps4.enabled)) {
         setSelectedPSGen('PS5');
-        if (ps.ps5.primary.enabled) {
-          setSelectedPSType('Primary');
-        } else if (ps.ps5.secondary.enabled) {
-          setSelectedPSType('Secondary');
-        }
+        setSelectedPSType(
+          ps.ps5.primary.enabled && (ps.ps5.primary.inStock || !ps.ps5.secondary.enabled || !ps.ps5.secondary.inStock)
+            ? 'Primary'
+            : 'Secondary'
+        );
       } else if (ps.ps4.enabled) {
         setSelectedPSGen('PS4');
-        if (ps.ps4.primary.enabled) {
-          setSelectedPSType('Primary');
-        } else if (ps.ps4.secondary.enabled) {
-          setSelectedPSType('Secondary');
-        }
+        setSelectedPSType(
+          ps.ps4.primary.enabled && (ps.ps4.primary.inStock || !ps.ps4.secondary.enabled || !ps.ps4.secondary.inStock)
+            ? 'Primary'
+            : 'Secondary'
+        );
       }
     }
 
-    // PC Edition init
     if (normalized.gameConfig.pc.enabled && normalized.gameConfig.pc.editions.length > 0) {
-      setSelectedPCEditionId(normalized.gameConfig.pc.editions[0].id);
+      const firstAvail = normalized.gameConfig.pc.editions.find((e) => e.inStock) || normalized.gameConfig.pc.editions[0];
+      setSelectedPCEditionId(firstAvail.id);
     }
 
-    // Xbox Edition init
     if (normalized.gameConfig.xbox.enabled && normalized.gameConfig.xbox.editions.length > 0) {
-      setSelectedXboxEditionId(normalized.gameConfig.xbox.editions[0].id);
+      const firstAvail = normalized.gameConfig.xbox.editions.find((e) => e.inStock) || normalized.gameConfig.xbox.editions[0];
+      setSelectedXboxEditionId(firstAvail.id);
     }
 
-    // Top Up / Gift Card Package init
     if (normalized.topUpPackages.length > 0) {
-      setSelectedPackageId(normalized.topUpPackages[0].id);
+      const firstAvail = normalized.topUpPackages.find((p) => p.inStock) || normalized.topUpPackages[0];
+      setSelectedPackageId(firstAvail.id);
     }
 
-    // Subscription Plan init
     if (normalized.subscriptionPlans.length > 0) {
-      setSelectedSubPlanId(normalized.subscriptionPlans[0].id);
+      const firstAvail = normalized.subscriptionPlans.find((s) => s.inStock) || normalized.subscriptionPlans[0];
+      setSelectedSubPlanId(firstAvail.id);
     }
   }, [product, normalized]);
 
-  // Fetch product and real-time accounts from Firestore
+  // Fetch sanitized product & related products from public catalog API (no numeric stock exposed)
   useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    let cancelled = false;
     const fetchProduct = async () => {
       if (!id) return;
+      setLoading(true);
       try {
-        const docRef = doc(db, 'products', id);
-        const docSnap = await getDoc(docRef);
+        const prodData = await apiService.getCatalogProduct(id);
+        if (cancelled) return;
+        setProduct(prodData);
 
-        if (docSnap.exists()) {
-          const prodData = { id: docSnap.id, ...docSnap.data() };
-          setProduct(prodData);
-
-          // Fetch accounts slot stock in background if available
+        if (prodData) {
           try {
-            const accountsQuery = query(collection(db, 'accounts'), where('productId', '==', id));
-            const accountsSnap = await getDocs(accountsQuery);
-            let ps4p = 0;
-            let ps5p = 0;
-            let sec = 0;
-
-            accountsSnap.forEach(accDoc => {
-              const acc = accDoc.data();
-              if (Array.isArray(acc.slots)) {
-                acc.slots.forEach((s: any) => {
-                  if (s.status === 'AVAILABLE') {
-                    if (s.slotType === 'PS4_PRIMARY') ps4p++;
-                    else if (s.slotType === 'PS5_PRIMARY') ps5p++;
-                    else if (s.slotType === 'SECONDARY') sec++;
-                  }
-                });
-              }
-            });
-
-            if (accountsSnap.docs.length > 0) {
-              setDbSlotStock({
-                PS4_PRIMARY: ps4p,
-                PS5_PRIMARY: ps5p,
-                PS5_SECONDARY: sec,
-                PS4_SECONDARY: sec
-              });
-            }
-          } catch (e) {
-            // Accounts query is optional / admin protected
+            const allActive = (await apiService.getCatalogProducts()).filter((p) => p.id !== id);
+            if (cancelled) return;
+            const sameCategory = allActive.filter(
+              (p) => (p.category || '').toLowerCase() === ((prodData as any).category || '').toLowerCase()
+            );
+            const merged = [...sameCategory, ...allActive.filter((p) => !sameCategory.some((sc) => sc.id === p.id))];
+            setRelatedProducts(merged.slice(0, 12));
+          } catch (_) {
+            if (!cancelled) setRelatedProducts([]);
           }
         }
       } catch (error) {
         console.error('Error fetching product:', error);
+        if (!cancelled) setProduct(null);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchProduct();
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
-  // -------------------------------------------------------------
-  // CURRENT ACTIVE VARIANT RESOLUTION (Price, Stock, Label, Key)
-  // -------------------------------------------------------------
+  // Keyboard close for lightbox
+  useEffect(() => {
+    if (!isLightboxOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsLightboxOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isLightboxOpen]);
+
+  // CURRENT ACTIVE VARIANT RESOLUTION (Boolean availability only for storefront)
   const activeVariant = useMemo(() => {
     const isGlobalOutOfStock = product?.stockStatus === 'Out of Stock';
 
     if (normalized.categoryType === 'Hardware') {
-      const stock = isGlobalOutOfStock ? 0 : Math.max(0, normalized.hardwareConfig.stock);
+      const inStock = !isGlobalOutOfStock && normalized.hardwareConfig.inStock;
       return {
         key: 'HARDWARE',
         label: 'Hardware Unit',
         platform: 'Hardware',
         price: normalized.hardwareConfig.price,
-        stock,
-        inStock: stock > 0
+        inStock,
       };
     }
 
     if (normalized.categoryType === 'Top Up' || normalized.categoryType === 'Gift Cards') {
-      const pkg = normalized.topUpPackages.find(p => p.id === selectedPackageId) || normalized.topUpPackages[0];
-      const stock = isGlobalOutOfStock ? 0 : (pkg ? Math.max(0, pkg.stock) : 0);
+      const pkg = normalized.topUpPackages.find((p) => p.id === selectedPackageId) || normalized.topUpPackages[0];
+      const inStock = !isGlobalOutOfStock && Boolean(pkg?.inStock);
       return {
         key: `PKG-${pkg?.id || 'default'}`,
         label: pkg?.name || 'Denomination Package',
         platform: normalized.categoryType,
         price: pkg?.price || product?.price || 0,
-        stock,
-        inStock: stock > 0
+        inStock,
       };
     }
 
     if (normalized.categoryType === 'Subscription') {
-      const plan = normalized.subscriptionPlans.find(s => s.id === selectedSubPlanId) || normalized.subscriptionPlans[0];
-      const stock = isGlobalOutOfStock ? 0 : (plan ? Math.max(0, plan.stock) : 0);
+      const plan = normalized.subscriptionPlans.find((s) => s.id === selectedSubPlanId) || normalized.subscriptionPlans[0];
+      const inStock = !isGlobalOutOfStock && Boolean(plan?.inStock);
       return {
         key: `SUB-${plan?.id || 'default'}`,
         label: plan?.name || `${plan?.duration || '12 Months'} Plan`,
         platform: 'Subscription',
         price: plan?.price || product?.price || 0,
-        stock,
-        inStock: stock > 0
+        inStock,
       };
     }
 
-    // GAME CATEGORY: Check selected platform
     if (selectedPlatform === 'PC') {
-      const edition = normalized.gameConfig.pc.editions.find(e => e.id === selectedPCEditionId) || normalized.gameConfig.pc.editions[0];
-      const stock = isGlobalOutOfStock ? 0 : (edition ? Math.max(0, edition.stock) : 0);
+      const edition =
+        normalized.gameConfig.pc.editions.find((e) => e.id === selectedPCEditionId) || normalized.gameConfig.pc.editions[0];
+      const inStock = !isGlobalOutOfStock && normalized.gameConfig.pc.enabled && Boolean(edition?.inStock);
       return {
         key: `PC-${edition?.id || 'std'}`,
         label: `PC ${edition?.name || 'Standard Edition'}`,
         platform: 'PC',
         price: edition?.price || product?.price || 0,
-        stock,
-        inStock: stock > 0
+        inStock,
       };
     }
 
     if (selectedPlatform === 'Xbox') {
-      const edition = normalized.gameConfig.xbox.editions.find(e => e.id === selectedXboxEditionId) || normalized.gameConfig.xbox.editions[0];
-      const stock = isGlobalOutOfStock ? 0 : (edition ? Math.max(0, edition.stock) : 0);
+      const edition =
+        normalized.gameConfig.xbox.editions.find((e) => e.id === selectedXboxEditionId) || normalized.gameConfig.xbox.editions[0];
+      const inStock = !isGlobalOutOfStock && normalized.gameConfig.xbox.enabled && Boolean(edition?.inStock);
       return {
         key: `XBOX-${edition?.id || 'std'}`,
         label: `Xbox ${edition?.name || 'Standard Edition'}`,
         platform: 'Xbox',
         price: edition?.price || product?.price || 0,
-        stock,
-        inStock: stock > 0
+        inStock,
       };
     }
 
-    // Default: PLAYSTATION
     const ps = normalized.gameConfig.playstation;
     const genConfig = selectedPSGen === 'PS5' ? ps.ps5 : ps.ps4;
     const typeConfig = selectedPSType === 'Primary' ? genConfig.primary : genConfig.secondary;
-
-    // Check if slot db stock overrides or use configured stock
-    let slotStock = typeConfig.stock;
-    const dbKey = `${selectedPSGen}_${selectedPSType.toUpperCase()}` as keyof typeof dbSlotStock;
-    if (dbSlotStock[dbKey] !== undefined) {
-      slotStock = dbSlotStock[dbKey]!;
-    }
-    const finalStock = isGlobalOutOfStock ? 0 : Math.max(0, slotStock);
+    const inStock = !isGlobalOutOfStock && ps.enabled && genConfig.enabled && typeConfig.enabled && typeConfig.inStock;
 
     return {
       key: `PS-${selectedPSGen}-${selectedPSType.toUpperCase()}`,
       label: `PlayStation ${selectedPSGen} ${selectedPSType} Slot`,
       platform: `PS${selectedPSGen === 'PS5' ? '5' : '4'}`,
       price: typeConfig.price,
-      stock: finalStock,
-      inStock: finalStock > 0
+      inStock,
     };
-  }, [normalized, selectedPlatform, selectedPSGen, selectedPSType, selectedPCEditionId, selectedXboxEditionId, selectedPackageId, selectedSubPlanId, product, dbSlotStock]);
+  }, [
+    normalized,
+    selectedPlatform,
+    selectedPSGen,
+    selectedPSType,
+    selectedPCEditionId,
+    selectedXboxEditionId,
+    selectedPackageId,
+    selectedSubPlanId,
+    product,
+  ]);
 
+  const MAX_ORDER_QTY = 20;
   const currentPrice = activeVariant.price;
   const currentDiscount = product?.discount || 0;
-  const finalPrice = currentDiscount > 0 ? currentPrice * (1 - currentDiscount / 100) : currentPrice;
-  const availableStock = activeVariant.stock;
+  const applyVariantDiscount = (rawPrice: number) =>
+    currentDiscount > 0 ? Math.round(rawPrice * (1 - currentDiscount / 100)) : rawPrice;
+  const finalPrice = applyVariantDiscount(currentPrice);
 
-  // Clamped quantity
   useEffect(() => {
-    if (availableStock <= 0) {
+    if (!activeVariant.inStock) {
       setQuantity(0);
-    } else if (quantity > availableStock) {
-      setQuantity(availableStock);
-    } else if (quantity === 0 && availableStock > 0) {
+    } else if (quantity === 0) {
       setQuantity(1);
+    } else if (quantity > MAX_ORDER_QTY) {
+      setQuantity(MAX_ORDER_QTY);
     }
-  }, [availableStock]);
+  }, [activeVariant.inStock, quantity]);
 
   const cartItemId = `${id}-${activeVariant.key}`;
-  const isInCart = cart.some(item => item.id === cartItemId || (normalized.categoryType === 'Hardware' && item.baseProductId === id));
+  const isInCart = cart.some(
+    (item) => item.id === cartItemId || (normalized.categoryType === 'Hardware' && item.baseProductId === id)
+  );
   const isWishlisted = wishlist.includes(id || '');
 
   const handleAddToCart = () => {
-    if (!product || availableStock <= 0) return;
+    if (!product || !activeVariant.inStock) return;
 
+    const cleanBase = sanitizeProductForPublicCatalog(product);
     const itemToCart = {
-      ...product,
+      ...cleanBase,
       id: normalized.categoryType === 'Hardware' ? product.id : cartItemId,
       baseProductId: product.id,
       selectedSlotType: activeVariant.key,
       selectedVersion: activeVariant.label,
       selectedPlatform: activeVariant.platform,
-      variantStock: availableStock,
       price: currentPrice,
-      discount: currentDiscount
+      discount: currentDiscount,
     };
 
-    addToCart(itemToCart, quantity || 1);
+    addToCart(itemToCart, Math.max(1, Math.min(quantity || 1, MAX_ORDER_QTY)));
     setIsAdded(true);
     setTimeout(() => setIsAdded(false), 2000);
   };
@@ -303,104 +332,262 @@ export default function ProductDetails() {
   if (loading) {
     return (
       <div className="min-h-screen bg-[#0B0B0F] flex items-center justify-center">
-        <div className="w-12 h-12 border-2 border-[#00F0FF] border-t-transparent rounded-full animate-spin"></div>
+        <div className="w-11 h-11 border-2 border-[#00F0FF] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
   if (!product) {
     return (
-      <div className="min-h-screen bg-[#0B0B0F] flex flex-col items-center justify-center text-white p-4">
-        <h2 className="text-2xl font-black mb-4">PRODUCT NOT FOUND</h2>
-        <p className="text-gray-400 mb-6">The item you are looking for does not exist in our catalog.</p>
-        <Link to="/" className="px-6 py-3 bg-[#00F0FF] text-[#0B0B0F] font-black rounded-xl text-xs uppercase tracking-widest">
-          Return to Storefront
+      <div className="min-h-[70vh] bg-[#0B0B0F] flex flex-col items-center justify-center text-white p-6 text-center space-y-4">
+        <h1 className="text-2xl font-black uppercase">
+          {isAr ? 'المنتج غير موجود' : 'Product Not Found'}
+        </h1>
+        <p className="text-sm text-gray-400 max-w-md">
+          {isAr
+            ? 'المنتج الذي تبحث عنه غير متاح حالياً في المتجر.'
+            : 'The item you are looking for is unavailable or has been removed.'}
+        </p>
+        <Link
+          to="/shop"
+          className="px-6 py-3 bg-[#00F0FF] text-[#0B0B0F] font-black rounded-xl text-xs uppercase tracking-wider"
+        >
+          {isAr ? 'العودة إلى المتجر' : 'Return to Store'}
         </Link>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-[#0B0B0F] text-white pt-28 pb-20 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-7xl mx-auto space-y-12">
-        {/* Back Link */}
-        <Link to="/" className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-gray-400 hover:text-[#00F0FF] transition-colors">
-          <ChevronLeft size={16} /> Back to Catalog
-        </Link>
+  const displayName = isAr && product.nameAr ? product.nameAr : product.name;
+  const isHardware = normalized.categoryType === 'Hardware';
+  const isViewingGalleryScreenshot = activeMediaIndex > 0;
+  const normalizedCoverUrl = normalizeImageUrl(product.imageUrl);
+  const activeSrc = normalizeImageUrl(activeMediaUrl) || normalizedCoverUrl;
 
-        {/* Main Product Frame */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-          
-          {/* Media Showcase */}
-          <motion.div 
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="lg:col-span-6 space-y-4"
+  return (
+    <div className="min-h-screen bg-[#0B0B0F] text-white pb-24 lg:pb-16">
+      {/* 1. ATMOSPHERIC BACKDROP HEADER & BREADCRUMB */}
+      <div className="relative overflow-hidden border-b border-white/10 bg-[#0D0E14]">
+        {normalizedCoverUrl && !backdropError && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
           >
-            <div className="relative w-full bg-[#151619]/90 rounded-3xl border border-white/5 shadow-2xl flex items-center justify-center p-3 sm:p-5">
-              <img 
-                src={product.imageUrl || "https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&q=80&w=1200"} 
-                alt={product.name}
-                referrerPolicy="no-referrer"
-                className="w-auto h-auto max-w-full max-h-[680px] object-contain object-center rounded-2xl mx-auto block"
-              />
-              
-              {product.discount > 0 && (
-                <div className="absolute top-4 left-4 sm:top-6 sm:left-6 bg-[#00F0FF] text-[#0B0B0F] px-4 py-1.5 rounded-xl font-black uppercase tracking-tight shadow-[0_0_25px_rgba(0,240,255,0.4)] text-xs z-10">
-                  -{product.discount}% OFF
+            <img
+              src={normalizedCoverUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onLoad={(e) => {
+                if (e.currentTarget.naturalWidth <= 2 || e.currentTarget.naturalHeight <= 2) {
+                  setBackdropError(true);
+                }
+              }}
+              onError={() => setBackdropError(true)}
+              className="w-full h-full object-cover object-center opacity-20 blur-2xl scale-110"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#0B0B0F]/60 via-[#0B0B0F]/75 to-[#0B0B0F]" />
+          </div>
+        )}
+
+        <div className="zl-container relative z-10 py-4 sm:py-5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-gray-400 min-w-0 flex-wrap">
+            <Link to="/" className="hover:text-[#00F0FF] transition-colors font-semibold">
+              {isAr ? 'الرئيسية' : 'Home'}
+            </Link>
+            <span className="text-gray-600">/</span>
+            <Link to="/shop" className="hover:text-[#00F0FF] transition-colors font-semibold">
+              {isAr ? 'المتجر' : 'Shop'}
+            </Link>
+            {product.category && (
+              <>
+                <span className="text-gray-600">/</span>
+                <Link
+                  to={`/shop?category=${encodeURIComponent(product.category)}`}
+                  className="hover:text-[#00F0FF] transition-colors font-semibold truncate"
+                >
+                  {product.category}
+                </Link>
+              </>
+            )}
+            <span className="text-gray-600">/</span>
+            <span className="text-white font-bold truncate max-w-[200px] sm:max-w-xs">{displayName}</span>
+          </nav>
+
+          <Link
+            to="/shop"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-300 hover:text-[#00F0FF] transition-colors shrink-0"
+          >
+            <ChevronLeft size={15} className={isRTL ? 'rotate-180' : ''} />
+            <span>{t('common.back', isAr ? 'العودة للمتجر' : 'Back to Shop')}</span>
+          </Link>
+        </div>
+      </div>
+
+      {/* MAIN CONTENT BODY */}
+      <div className="zl-container pt-6 sm:pt-8 space-y-12 lg:space-y-16">
+        {/* 2. TOP COMMERCIAL FOLD: MEDIA GALLERY + PURCHASE CONFIGURATOR */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 xl:gap-12 items-start">
+          {/* LEFT MEDIA SHOWCASE (5 cols) */}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="lg:col-span-5 space-y-4 lg:sticky lg:top-24 min-w-0"
+          >
+            <div
+              className={`relative bg-[#0A0B0E] rounded-2xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden group ${
+                isViewingGalleryScreenshot
+                  ? 'w-full'
+                  : 'w-full max-w-[380px] sm:max-w-[420px] mx-auto'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeSrc) {
+                    setLightboxError(false);
+                    setIsLightboxOpen(true);
+                  }
+                }}
+                aria-label={isAr ? 'تكبير الصورة' : 'Zoom artwork'}
+                className="block w-full text-start cursor-zoom-in"
+              >
+                <ProductImage
+                  src={activeSrc}
+                  alt={displayName}
+                  role={isViewingGalleryScreenshot ? 'screenshot' : isHardware ? 'logo' : 'cover'}
+                  fit="contain"
+                  priority
+                  aspectRatio={
+                    isViewingGalleryScreenshot
+                      ? 'aspect-video w-full'
+                      : isHardware
+                      ? 'aspect-[4/3] w-full'
+                      : 'aspect-[2/3] w-full'
+                  }
+                  paddingClassName={isViewingGalleryScreenshot || isHardware ? 'p-2 sm:p-4' : 'p-1.5 sm:p-2'}
+                  fallbackLabel={displayName}
+                />
+              </button>
+
+              {/* Discount badge */}
+              {currentDiscount > 0 && (
+                <div className="absolute top-3.5 start-3.5 sm:top-4 sm:start-4 bg-[#00F0FF] text-[#0B0B0F] px-3 py-1 rounded-lg font-black uppercase tracking-tight shadow-lg text-xs z-20 pointer-events-none">
+                  -{currentDiscount}%
                 </div>
               )}
 
-              {/* Stock Status Badge */}
-              <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-10">
-                <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border backdrop-blur-md ${
-                  activeVariant.inStock 
-                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                    : 'bg-red-500/10 text-red-400 border-red-500/30 shadow-[0_0_15px_rgba(239,68,68,0.2)]'
-                }`}>
-                  {activeVariant.inStock ? `IN STOCK (${activeVariant.stock})` : 'OUT OF STOCK'}
+              {/* Stock Status + Lightbox hint (boolean only for customers) */}
+              <div className="absolute top-3.5 end-3.5 sm:top-4 sm:end-4 z-20 flex items-center gap-2">
+                <span
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold border backdrop-blur-md pointer-events-none ${
+                    activeVariant.inStock
+                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                      : 'bg-red-500/15 text-red-400 border-red-500/30'
+                  }`}
+                >
+                  {activeVariant.inStock
+                    ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                    : t('product.out_of_stock', isAr ? 'غير متوفر' : 'Out of Stock')}
                 </span>
+                {activeSrc && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLightboxError(false);
+                      setIsLightboxOpen(true);
+                    }}
+                    aria-label={isAr ? 'عرض بالحجم الكامل' : 'Expand image'}
+                    className="w-8 h-8 rounded-lg bg-[#0B0B0F]/80 border border-white/15 text-white hover:text-[#00F0FF] flex items-center justify-center backdrop-blur-md transition-colors"
+                  >
+                    <Maximize2 size={14} />
+                  </button>
+                )}
               </div>
             </div>
+
+            {/* Thumbnail Strip */}
+            {galleryList.length > 1 && (
+              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5 max-w-[420px] mx-auto w-full">
+                {galleryList.map((imgUrl, idx) => {
+                  const isActiveThumb = activeSrc === imgUrl;
+                  return (
+                    <button
+                      key={`${idx}-${imgUrl}`}
+                      type="button"
+                      onClick={() => {
+                        setLightboxError(false);
+                        setActiveMediaUrl(imgUrl);
+                      }}
+                      aria-label={`View media ${idx + 1}`}
+                      className={`rounded-xl overflow-hidden border transition-all bg-[#0A0B0E] cursor-pointer ${
+                        isActiveThumb
+                          ? 'border-[#00F0FF] ring-2 ring-[#00F0FF]/40'
+                          : 'border-white/10 hover:border-white/30 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <ProductImage
+                        src={imgUrl}
+                        alt={`${displayName} preview ${idx + 1}`}
+                        role={idx === 0 && !isHardware ? 'cover' : 'screenshot'}
+                        fit="contain"
+                        compact
+                        aspectRatio="aspect-[4/3] w-full"
+                        paddingClassName="p-1"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </motion.div>
 
-          {/* Configuration & Purchase Controls */}
-          <motion.div 
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="lg:col-span-6 flex flex-col justify-center space-y-8"
+          {/* RIGHT CONFIGURATION & PURCHASE CONTROLS (7 cols) */}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="lg:col-span-7 flex flex-col space-y-6 min-w-0 text-start"
           >
-            {/* Header / Badges */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-3 py-1 bg-white/5 border border-white/10 rounded-full text-[10px] font-black uppercase tracking-widest text-[#00F0FF]">
+            {/* Header / Taxonomy & Pricing Hero */}
+            <div className="space-y-3 border-b border-white/10 pb-6">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-3 py-1 bg-[#00F0FF]/10 border border-[#00F0FF]/25 rounded-full font-bold text-[#00F0FF]">
                   {product.category || 'Digital Game'}
                 </span>
+                {product.platform && (
+                  <span className="px-3 py-1 bg-white/5 border border-white/10 rounded-full font-semibold text-gray-300">
+                    {product.platform}
+                  </span>
+                )}
                 {product.genre && (
-                  <span className="px-3 py-1 bg-white/5 border border-white/10 rounded-full text-[10px] font-black uppercase tracking-widest text-gray-400">
+                  <span className="px-3 py-1 bg-white/5 border border-white/10 rounded-full font-semibold text-gray-400">
                     {product.genre}
                   </span>
                 )}
                 {product.subcategory && (
-                  <span className="px-3 py-1 bg-white/5 border border-white/10 rounded-full text-[10px] font-black uppercase tracking-widest text-[#6C5CE7]">
+                  <span className="px-3 py-1 bg-[#6C5CE7]/15 border border-[#6C5CE7]/30 rounded-full font-semibold text-purple-300">
                     {product.subcategory}
                   </span>
                 )}
               </div>
-              
-              <h1 className="text-3xl sm:text-4xl md:text-5xl font-black uppercase tracking-tighter leading-tight break-words">
-                {product.name}
+
+              <h1 className="text-2xl sm:text-4xl lg:text-[42px] font-black tracking-tight leading-tight text-white">
+                {displayName}
               </h1>
 
-              {/* Dynamic Live Price Display */}
-              <div className="flex items-end gap-3 pt-2">
-                <span className="text-4xl font-black text-[#00F0FF] drop-shadow-[0_0_15px_rgba(0,240,255,0.4)] font-mono">
+              {/* Live Price Display */}
+              <div className="flex flex-wrap items-baseline gap-3 pt-1">
+                <span className="text-3xl sm:text-4xl font-black text-[#00F0FF] font-mono tabular-nums">
                   {formatPrice(finalPrice)}
                 </span>
                 {currentDiscount > 0 && (
-                  <span className="text-lg text-gray-500 line-through mb-1 font-mono">
-                    {formatPrice(currentPrice)}
-                  </span>
+                  <>
+                    <span className="text-base sm:text-lg text-gray-500 line-through font-mono tabular-nums">
+                      {formatPrice(currentPrice)}
+                    </span>
+                    <span className="px-2 py-0.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-md text-xs font-bold">
+                      {isAr ? `وفر ${currentDiscount}%` : `Save ${currentDiscount}%`}
+                    </span>
+                  </>
                 )}
               </div>
             </div>
@@ -409,37 +596,38 @@ export default function ProductDetails() {
             {/* 1. GAME CATEGORY CONFIGURABLE PLATFORM & VARIANT SELECTOR */}
             {/* ========================================================================= */}
             {normalized.categoryType === 'Game' && (
-              <div className="space-y-6 bg-white/[0.02] border border-white/5 rounded-3xl p-6 shadow-xl">
-                
-                {/* Platform Selector Bar (Breakers Store style: [ PlayStation ] [ PC ] [ Xbox ]) */}
+              <div className="space-y-5 bg-[#121316] border border-white/10 rounded-2xl p-4 sm:p-6">
                 {normalized.activePlatforms.length > 0 && (
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-[0.25em] text-[#00F0FF] flex items-center gap-1.5">
-                        <Gamepad2 size={13} /> Select Gaming Platform
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] flex items-center gap-1.5">
+                        <Gamepad2 size={14} /> {isAr ? 'اختر المنصة' : 'Select Platform'}
                       </span>
-                      <span className="text-[9px] font-mono text-gray-500 uppercase">
-                        {normalized.activePlatforms.length} Platform{normalized.activePlatforms.length > 1 ? 's' : ''} Available
+                      <span className="text-xs text-gray-400">
+                        {normalized.activePlatforms.length}{' '}
+                        {isAr ? 'متاحة' : `Platform${normalized.activePlatforms.length > 1 ? 's' : ''}`}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2">
-                      {normalized.activePlatforms.map(plat => {
+                    <div className="flex flex-wrap sm:grid sm:grid-cols-3 gap-2">
+                      {normalized.activePlatforms.map((plat) => {
                         const isPlatSelected = selectedPlatform === plat;
                         return (
                           <button
                             key={plat}
                             type="button"
                             onClick={() => setSelectedPlatform(plat)}
-                            className={`py-3 px-2 rounded-2xl border text-center font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 ${
+                            className={`flex-1 min-w-[96px] py-2.5 px-3 rounded-xl border text-center font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 ${
                               isPlatSelected
-                                ? 'bg-[#00F0FF] text-black border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.3)] scale-[1.02]'
+                                ? 'bg-[#00F0FF] text-[#0B0B0F] border-[#00F0FF] shadow-md'
                                 : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10 hover:text-white'
                             }`}
                           >
-                            {plat === 'PlayStation' && <Gamepad2 size={14} />}
-                            {plat === 'PC' && <Monitor size={14} />}
-                            {plat === 'Xbox' && <Gamepad2 size={14} />}
+                            {plat === 'PC' ? (
+                              <Monitor size={14} className="shrink-0" />
+                            ) : (
+                              <Gamepad2 size={14} className="shrink-0" />
+                            )}
                             <span>{plat}</span>
                           </button>
                         );
@@ -448,24 +636,19 @@ export default function ProductDetails() {
                   </div>
                 )}
 
-                {/* ------------------------------------------------------------- */}
-                {/* PLAYSTATION CONFIGURATION & GENERATION SWITCH */}
-                {/* ------------------------------------------------------------- */}
+                {/* PLAYSTATION CONFIGURATION */}
                 {selectedPlatform === 'PlayStation' && normalized.gameConfig.playstation.enabled && (
-                  <div className="space-y-5 pt-2 border-t border-white/5">
-                    
-                    {/* PS5 Generation Section (ONLY renders if PS5 is enabled) */}
+                  <div className="space-y-5 pt-4 border-t border-white/10">
                     {normalized.gameConfig.playstation.ps5.enabled && (
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-1.5">
+                          <span className="text-xs font-bold uppercase tracking-wider text-white">
                             PlayStation 5 (PS5)
                           </span>
-                          <span className="text-[9px] font-mono text-gray-500">Fast SSD & 4K Ready</span>
+                          <span className="text-[11px] font-mono text-gray-400">PS5 Native</span>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {/* PS5 Primary */}
                           {normalized.gameConfig.playstation.ps5.primary.enabled && (
                             <button
                               type="button"
@@ -473,33 +656,50 @@ export default function ProductDetails() {
                                 setSelectedPSGen('PS5');
                                 setSelectedPSType('Primary');
                               }}
-                              className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                              className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between ${
                                 selectedPSGen === 'PS5' && selectedPSType === 'Primary'
-                                  ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                                  ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                                   : 'bg-white/5 border-white/10 hover:bg-white/10'
                               }`}
                             >
                               <div className="flex items-start justify-between w-full mb-1">
                                 <div>
-                                  <div className="text-xs font-black uppercase text-white tracking-wider">PS5 Primary</div>
-                                  <div className="text-[9px] text-gray-400">Play on your personal profile</div>
+                                  <div className="text-xs font-black uppercase text-white">PS5 Primary</div>
+                                  <div className="text-[11px] text-gray-400">
+                                    {isAr ? 'العب من حسابك الشخصي' : 'Play on your personal profile'}
+                                  </div>
                                 </div>
-                                <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${selectedPSGen === 'PS5' && selectedPSType === 'Primary' ? 'border-[#00F0FF]' : 'border-white/20'}`}>
-                                  {selectedPSGen === 'PS5' && selectedPSType === 'Primary' && <div className="w-1.5 h-1.5 bg-[#00F0FF] rounded-full"></div>}
+                                <div
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                    selectedPSGen === 'PS5' && selectedPSType === 'Primary'
+                                      ? 'border-[#00F0FF]'
+                                      : 'border-white/25'
+                                  }`}
+                                >
+                                  {selectedPSGen === 'PS5' && selectedPSType === 'Primary' && (
+                                    <div className="w-2 h-2 bg-[#00F0FF] rounded-full" />
+                                  )}
                                 </div>
                               </div>
                               <div className="flex items-center justify-between mt-2 pt-2 border-t border-white/5">
-                                <span className="text-sm font-black font-mono text-[#00F0FF]">
-                                  {formatPrice(normalized.gameConfig.playstation.ps5.primary.price)}
+                                <span className="text-sm font-black font-mono text-[#00F0FF] tabular-nums">
+                                  {formatPrice(applyVariantDiscount(normalized.gameConfig.playstation.ps5.primary.price))}
                                 </span>
-                                <span className={`text-[9px] font-mono font-bold uppercase ${normalized.gameConfig.playstation.ps5.primary.stock > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                  {normalized.gameConfig.playstation.ps5.primary.stock > 0 ? 'In Stock' : 'Out of Stock'}
+                                <span
+                                  className={`text-[11px] font-bold ${
+                                    normalized.gameConfig.playstation.ps5.primary.inStock
+                                      ? 'text-emerald-400'
+                                      : 'text-red-400'
+                                  }`}
+                                >
+                                  {normalized.gameConfig.playstation.ps5.primary.inStock
+                                    ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                                    : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                                 </span>
                               </div>
                             </button>
                           )}
 
-                          {/* PS5 Secondary */}
                           {normalized.gameConfig.playstation.ps5.secondary.enabled && (
                             <button
                               type="button"
@@ -507,27 +707,45 @@ export default function ProductDetails() {
                                 setSelectedPSGen('PS5');
                                 setSelectedPSType('Secondary');
                               }}
-                              className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                              className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between ${
                                 selectedPSGen === 'PS5' && selectedPSType === 'Secondary'
-                                  ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                                  ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                                   : 'bg-white/5 border-white/10 hover:bg-white/10'
                               }`}
                             >
                               <div className="flex items-start justify-between w-full mb-1">
                                 <div>
-                                  <div className="text-xs font-black uppercase text-white tracking-wider">PS5 Secondary</div>
-                                  <div className="text-[9px] text-gray-400">Play directly on game account</div>
+                                  <div className="text-xs font-black uppercase text-white">PS5 Secondary</div>
+                                  <div className="text-[11px] text-gray-400">
+                                    {isAr ? 'العب مباشرة من حساب اللعبة' : 'Play directly on game account'}
+                                  </div>
                                 </div>
-                                <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${selectedPSGen === 'PS5' && selectedPSType === 'Secondary' ? 'border-[#00F0FF]' : 'border-white/20'}`}>
-                                  {selectedPSGen === 'PS5' && selectedPSType === 'Secondary' && <div className="w-1.5 h-1.5 bg-[#00F0FF] rounded-full"></div>}
+                                <div
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                    selectedPSGen === 'PS5' && selectedPSType === 'Secondary'
+                                      ? 'border-[#00F0FF]'
+                                      : 'border-white/25'
+                                  }`}
+                                >
+                                  {selectedPSGen === 'PS5' && selectedPSType === 'Secondary' && (
+                                    <div className="w-2 h-2 bg-[#00F0FF] rounded-full" />
+                                  )}
                                 </div>
                               </div>
                               <div className="flex items-center justify-between mt-2 pt-2 border-t border-white/5">
-                                <span className="text-sm font-black font-mono text-[#00F0FF]">
-                                  {formatPrice(normalized.gameConfig.playstation.ps5.secondary.price)}
+                                <span className="text-sm font-black font-mono text-[#00F0FF] tabular-nums">
+                                  {formatPrice(applyVariantDiscount(normalized.gameConfig.playstation.ps5.secondary.price))}
                                 </span>
-                                <span className={`text-[9px] font-mono font-bold uppercase ${normalized.gameConfig.playstation.ps5.secondary.stock > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                  {normalized.gameConfig.playstation.ps5.secondary.stock > 0 ? 'In Stock' : 'Out of Stock'}
+                                <span
+                                  className={`text-[11px] font-bold ${
+                                    normalized.gameConfig.playstation.ps5.secondary.inStock
+                                      ? 'text-emerald-400'
+                                      : 'text-red-400'
+                                  }`}
+                                >
+                                  {normalized.gameConfig.playstation.ps5.secondary.inStock
+                                    ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                                    : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                                 </span>
                               </div>
                             </button>
@@ -536,18 +754,16 @@ export default function ProductDetails() {
                       </div>
                     )}
 
-                    {/* PS4 Generation Section (ONLY renders if PS4 is enabled! If disabled, completely disappears) */}
                     {normalized.gameConfig.playstation.ps4.enabled && (
-                      <div className="space-y-2.5 pt-3 border-t border-white/5">
+                      <div className="space-y-2.5 pt-3 border-t border-white/10">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-1.5">
+                          <span className="text-xs font-bold uppercase tracking-wider text-white">
                             PlayStation 4 (PS4)
                           </span>
-                          <span className="text-[9px] font-mono text-gray-500">PS4 & PS4 Pro Compatible</span>
+                          <span className="text-[11px] font-mono text-gray-400">PS4 & PS4 Pro</span>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {/* PS4 Primary */}
                           {normalized.gameConfig.playstation.ps4.primary.enabled && (
                             <button
                               type="button"
@@ -555,33 +771,50 @@ export default function ProductDetails() {
                                 setSelectedPSGen('PS4');
                                 setSelectedPSType('Primary');
                               }}
-                              className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                              className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between ${
                                 selectedPSGen === 'PS4' && selectedPSType === 'Primary'
-                                  ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                                  ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                                   : 'bg-white/5 border-white/10 hover:bg-white/10'
                               }`}
                             >
                               <div className="flex items-start justify-between w-full mb-1">
                                 <div>
-                                  <div className="text-xs font-black uppercase text-white tracking-wider">PS4 Primary</div>
-                                  <div className="text-[9px] text-gray-400">Play on your personal PS4 profile</div>
+                                  <div className="text-xs font-black uppercase text-white">PS4 Primary</div>
+                                  <div className="text-[11px] text-gray-400">
+                                    {isAr ? 'العب من حسابك الشخصي' : 'Play on your personal PS4 profile'}
+                                  </div>
                                 </div>
-                                <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${selectedPSGen === 'PS4' && selectedPSType === 'Primary' ? 'border-[#00F0FF]' : 'border-white/20'}`}>
-                                  {selectedPSGen === 'PS4' && selectedPSType === 'Primary' && <div className="w-1.5 h-1.5 bg-[#00F0FF] rounded-full"></div>}
+                                <div
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                    selectedPSGen === 'PS4' && selectedPSType === 'Primary'
+                                      ? 'border-[#00F0FF]'
+                                      : 'border-white/25'
+                                  }`}
+                                >
+                                  {selectedPSGen === 'PS4' && selectedPSType === 'Primary' && (
+                                    <div className="w-2 h-2 bg-[#00F0FF] rounded-full" />
+                                  )}
                                 </div>
                               </div>
                               <div className="flex items-center justify-between mt-2 pt-2 border-t border-white/5">
-                                <span className="text-sm font-black font-mono text-[#00F0FF]">
-                                  {formatPrice(normalized.gameConfig.playstation.ps4.primary.price)}
+                                <span className="text-sm font-black font-mono text-[#00F0FF] tabular-nums">
+                                  {formatPrice(applyVariantDiscount(normalized.gameConfig.playstation.ps4.primary.price))}
                                 </span>
-                                <span className={`text-[9px] font-mono font-bold uppercase ${normalized.gameConfig.playstation.ps4.primary.stock > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                  {normalized.gameConfig.playstation.ps4.primary.stock > 0 ? 'In Stock' : 'Out of Stock'}
+                                <span
+                                  className={`text-[11px] font-bold ${
+                                    normalized.gameConfig.playstation.ps4.primary.inStock
+                                      ? 'text-emerald-400'
+                                      : 'text-red-400'
+                                  }`}
+                                >
+                                  {normalized.gameConfig.playstation.ps4.primary.inStock
+                                    ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                                    : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                                 </span>
                               </div>
                             </button>
                           )}
 
-                          {/* PS4 Secondary */}
                           {normalized.gameConfig.playstation.ps4.secondary.enabled && (
                             <button
                               type="button"
@@ -589,27 +822,45 @@ export default function ProductDetails() {
                                 setSelectedPSGen('PS4');
                                 setSelectedPSType('Secondary');
                               }}
-                              className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                              className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between ${
                                 selectedPSGen === 'PS4' && selectedPSType === 'Secondary'
-                                  ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                                  ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                                   : 'bg-white/5 border-white/10 hover:bg-white/10'
                               }`}
                             >
                               <div className="flex items-start justify-between w-full mb-1">
                                 <div>
-                                  <div className="text-xs font-black uppercase text-white tracking-wider">PS4 Secondary</div>
-                                  <div className="text-[9px] text-gray-400">Play directly on account profile</div>
+                                  <div className="text-xs font-black uppercase text-white">PS4 Secondary</div>
+                                  <div className="text-[11px] text-gray-400">
+                                    {isAr ? 'العب مباشرة من حساب اللعبة' : 'Play directly on account profile'}
+                                  </div>
                                 </div>
-                                <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${selectedPSGen === 'PS4' && selectedPSType === 'Secondary' ? 'border-[#00F0FF]' : 'border-white/20'}`}>
-                                  {selectedPSGen === 'PS4' && selectedPSType === 'Secondary' && <div className="w-1.5 h-1.5 bg-[#00F0FF] rounded-full"></div>}
+                                <div
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                    selectedPSGen === 'PS4' && selectedPSType === 'Secondary'
+                                      ? 'border-[#00F0FF]'
+                                      : 'border-white/25'
+                                  }`}
+                                >
+                                  {selectedPSGen === 'PS4' && selectedPSType === 'Secondary' && (
+                                    <div className="w-2 h-2 bg-[#00F0FF] rounded-full" />
+                                  )}
                                 </div>
                               </div>
                               <div className="flex items-center justify-between mt-2 pt-2 border-t border-white/5">
-                                <span className="text-sm font-black font-mono text-[#00F0FF]">
-                                  {formatPrice(normalized.gameConfig.playstation.ps4.secondary.price)}
+                                <span className="text-sm font-black font-mono text-[#00F0FF] tabular-nums">
+                                  {formatPrice(applyVariantDiscount(normalized.gameConfig.playstation.ps4.secondary.price))}
                                 </span>
-                                <span className={`text-[9px] font-mono font-bold uppercase ${normalized.gameConfig.playstation.ps4.secondary.stock > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                  {normalized.gameConfig.playstation.ps4.secondary.stock > 0 ? 'In Stock' : 'Out of Stock'}
+                                <span
+                                  className={`text-[11px] font-bold ${
+                                    normalized.gameConfig.playstation.ps4.secondary.inStock
+                                      ? 'text-emerald-400'
+                                      : 'text-red-400'
+                                  }`}
+                                >
+                                  {normalized.gameConfig.playstation.ps4.secondary.inStock
+                                    ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                                    : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                                 </span>
                               </div>
                             </button>
@@ -617,62 +868,63 @@ export default function ProductDetails() {
                         </div>
                       </div>
                     )}
-
                   </div>
                 )}
 
-                {/* ------------------------------------------------------------- */}
-                {/* PC CONFIGURATION & EDITIONS (NO PS4/PS5 OR PRIMARY/SECONDARY) */}
-                {/* ------------------------------------------------------------- */}
+                {/* PC EDITIONS */}
                 {selectedPlatform === 'PC' && normalized.gameConfig.pc.enabled && (
-                  <div className="space-y-3 pt-2 border-t border-white/5">
+                  <div className="space-y-3 pt-4 border-t border-white/10">
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-1.5">
-                        <Monitor size={13} /> Available PC Editions & Keys
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] flex items-center gap-1.5">
+                        <Monitor size={14} /> {isAr ? 'نسخ الكمبيوتر المتاحة' : 'Available PC Editions'}
                       </span>
-                      <span className="text-[9px] font-mono text-gray-500 uppercase">Steam / Epic / Digital Key</span>
+                      <span className="text-[11px] font-mono text-gray-400">Steam / Epic / Digital Key</span>
                     </div>
 
                     <div className="space-y-2">
-                      {normalized.gameConfig.pc.editions.map(edition => {
+                      {normalized.gameConfig.pc.editions.map((edition) => {
                         const isEdSelected = selectedPCEditionId === edition.id;
                         const edPrice = edition.price || product.price || 0;
-                        const edFinal = product.discount > 0 ? edPrice * (1 - product.discount / 100) : edPrice;
-                        const inStock = edition.stock > 0;
+                        const edFinal = applyVariantDiscount(edPrice);
+                        const inStock = edition.inStock;
 
                         return (
                           <button
                             key={edition.id}
                             type="button"
                             onClick={() => setSelectedPCEditionId(edition.id)}
-                            className={`w-full p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                            className={`w-full p-3.5 rounded-xl border text-start transition-all flex flex-wrap items-center justify-between gap-3 ${
                               isEdSelected
-                                ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                                ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                                 : 'bg-white/5 border-white/10 hover:bg-white/10'
                             }`}
                           >
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
-                                <span className="text-xs font-black uppercase text-white tracking-wider">
-                                  {edition.name}
-                                </span>
+                                <span className="text-xs font-black uppercase text-white">{edition.name}</span>
                                 {edition.type && (
-                                  <span className="px-2 py-0.5 bg-cyan-500/20 text-cyan-400 text-[8px] font-black rounded-md uppercase">
+                                  <span className="px-2 py-0.5 bg-cyan-500/20 text-cyan-300 text-[10px] font-bold rounded">
                                     {edition.type}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[10px] text-gray-400 font-mono">
-                                Region: {edition.region || 'Global'} • Instant Delivery
+                              <div className="text-[11px] text-gray-400 font-mono">
+                                Region: {edition.region || 'Global'} &bull; Instant Delivery
                               </div>
                             </div>
 
-                            <div className="text-right space-y-1">
-                              <div className="text-sm font-black font-mono text-[#00F0FF]">
+                            <div className="text-end space-y-0.5">
+                              <div className="text-sm font-black font-mono text-[#00F0FF] tabular-nums">
                                 {formatPrice(edFinal)}
                               </div>
-                              <span className={`text-[9px] font-mono font-bold uppercase block ${inStock ? 'text-emerald-400' : 'text-red-400'}`}>
-                                {inStock ? `In Stock (${edition.stock})` : 'Out of Stock'}
+                              <span
+                                className={`text-[11px] font-bold block ${
+                                  inStock ? 'text-emerald-400' : 'text-red-400'
+                                }`}
+                              >
+                                {inStock
+                                  ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                                  : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                               </span>
                             </div>
                           </button>
@@ -682,58 +934,58 @@ export default function ProductDetails() {
                   </div>
                 )}
 
-                {/* ------------------------------------------------------------- */}
-                {/* XBOX CONFIGURATION & EDITIONS (NO PS4/PS5) */}
-                {/* ------------------------------------------------------------- */}
+                {/* XBOX EDITIONS */}
                 {selectedPlatform === 'Xbox' && normalized.gameConfig.xbox.enabled && (
-                  <div className="space-y-3 pt-2 border-t border-white/5">
+                  <div className="space-y-3 pt-4 border-t border-white/10">
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-1.5">
-                        <Gamepad2 size={13} /> Available Xbox Editions & Generations
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] flex items-center gap-1.5">
+                        <Gamepad2 size={14} /> {isAr ? 'نسخ Xbox المتاحة' : 'Available Xbox Editions'}
                       </span>
-                      <span className="text-[9px] font-mono text-gray-500 uppercase">Xbox Series X/S & Xbox One</span>
+                      <span className="text-[11px] font-mono text-gray-400">Series X/S & One</span>
                     </div>
 
                     <div className="space-y-2">
-                      {normalized.gameConfig.xbox.editions.map(edition => {
+                      {normalized.gameConfig.xbox.editions.map((edition) => {
                         const isEdSelected = selectedXboxEditionId === edition.id;
                         const edPrice = edition.price || product.price || 0;
-                        const edFinal = product.discount > 0 ? edPrice * (1 - product.discount / 100) : edPrice;
-                        const inStock = edition.stock > 0;
+                        const edFinal = applyVariantDiscount(edPrice);
+                        const inStock = edition.inStock;
 
                         return (
                           <button
                             key={edition.id}
                             type="button"
                             onClick={() => setSelectedXboxEditionId(edition.id)}
-                            className={`w-full p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                            className={`w-full p-3.5 rounded-xl border text-start transition-all flex flex-wrap items-center justify-between gap-3 ${
                               isEdSelected
-                                ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                                ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                                 : 'bg-white/5 border-white/10 hover:bg-white/10'
                             }`}
                           >
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
-                                <span className="text-xs font-black uppercase text-white tracking-wider">
-                                  {edition.name}
-                                </span>
+                                <span className="text-xs font-black uppercase text-white">{edition.name}</span>
                                 {edition.generation && (
-                                  <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 text-[8px] font-black rounded-md uppercase">
+                                  <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 text-[10px] font-bold rounded">
                                     {edition.generation}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[10px] text-gray-400 font-mono">
-                                Xbox Live / Digital License
-                              </div>
+                              <div className="text-[11px] text-gray-400 font-mono">Xbox Live / Digital License</div>
                             </div>
 
-                            <div className="text-right space-y-1">
-                              <div className="text-sm font-black font-mono text-[#00F0FF]">
+                            <div className="text-end space-y-0.5">
+                              <div className="text-sm font-black font-mono text-[#00F0FF] tabular-nums">
                                 {formatPrice(edFinal)}
                               </div>
-                              <span className={`text-[9px] font-mono font-bold uppercase block ${inStock ? 'text-emerald-400' : 'text-red-400'}`}>
-                                {inStock ? `In Stock (${edition.stock})` : 'Out of Stock'}
+                              <span
+                                className={`text-[11px] font-bold block ${
+                                  inStock ? 'text-emerald-400' : 'text-red-400'
+                                }`}
+                              >
+                                {inStock
+                                  ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                                  : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                               </span>
                             </div>
                           </button>
@@ -742,62 +994,63 @@ export default function ProductDetails() {
                     </div>
                   </div>
                 )}
-
               </div>
             )}
 
-            {/* ========================================================================= */}
-            {/* 2. TOP UP & GIFT CARDS DENOMINATIONS / PACKAGES */}
-            {/* ========================================================================= */}
+            {/* 2. TOP UP & GIFT CARDS DENOMINATIONS */}
             {(normalized.categoryType === 'Top Up' || normalized.categoryType === 'Gift Cards') && (
-              <div className="space-y-4 bg-white/[0.02] border border-white/5 rounded-3xl p-6">
+              <div className="space-y-4 bg-[#121316] border border-white/10 rounded-2xl p-4 sm:p-6">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase tracking-[0.25em] text-[#00F0FF] flex items-center gap-1.5">
-                    <Zap size={13} /> Select Card Denomination / Amount
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] flex items-center gap-1.5">
+                    <Zap size={14} /> {isAr ? 'اختر الفئة أو الباقة' : 'Select Package / Denomination'}
                   </span>
-                  <span className="text-[9px] font-mono text-gray-500 uppercase">Instant Key / Digital Pin</span>
+                  <span className="text-[11px] font-mono text-gray-400">Digital Key / PIN</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {normalized.topUpPackages.map(pkg => {
+                  {normalized.topUpPackages.map((pkg) => {
                     const isSelected = selectedPackageId === pkg.id;
                     const pkgPrice = pkg.price || product.price || 0;
-                    const finalPkgPrice = product.discount > 0 ? pkgPrice * (1 - product.discount / 100) : pkgPrice;
-                    const inStock = pkg.stock > 0;
+                    const finalPkgPrice = applyVariantDiscount(pkgPrice);
+                    const inStock = pkg.inStock;
 
                     return (
                       <button
                         key={pkg.id}
                         type="button"
                         onClick={() => setSelectedPackageId(pkg.id)}
-                        className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                        className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between ${
                           isSelected
-                            ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                            ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                             : 'bg-white/5 border-white/10 hover:bg-white/10'
                         }`}
                       >
                         <div>
-                          <div className="flex justify-between items-start mb-1">
-                            <span className="text-xs font-black uppercase text-white tracking-wider">
-                              {pkg.name}
-                            </span>
-                            <div className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${isSelected ? 'border-[#00F0FF]' : 'border-white/20'}`}>
-                              {isSelected && <div className="w-1.5 h-1.5 bg-[#00F0FF] rounded-full"></div>}
+                          <div className="flex justify-between items-start gap-2 mb-1">
+                            <span className="text-xs font-black uppercase text-white">{pkg.name}</span>
+                            <div
+                              className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                isSelected ? 'border-[#00F0FF]' : 'border-white/25'
+                              }`}
+                            >
+                              {isSelected && <div className="w-2 h-2 bg-[#00F0FF] rounded-full" />}
                             </div>
                           </div>
                           {pkg.bonus && (
-                            <span className="inline-block text-[9px] font-mono text-emerald-400 font-bold uppercase mb-1">
+                            <span className="inline-block text-[11px] font-bold text-emerald-400 mb-1">
                               +{pkg.bonus}
                             </span>
                           )}
-                          <div className="text-sm font-black font-mono text-[#00F0FF] mt-1">
+                          <div className="text-sm font-black font-mono text-[#00F0FF] mt-1 tabular-nums">
                             {formatPrice(finalPkgPrice)}
                           </div>
                         </div>
 
-                        <div className="text-[9px] font-mono font-bold uppercase mt-2 pt-2 border-t border-white/5">
-                          <span className={inStock ? "text-emerald-400" : "text-red-400"}>
-                            {inStock ? `In Stock (${pkg.stock})` : 'Out of Stock'}
+                        <div className="text-[11px] font-bold mt-2 pt-2 border-t border-white/5">
+                          <span className={inStock ? 'text-emerald-400' : 'text-red-400'}>
+                            {inStock
+                              ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                              : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                           </span>
                         </div>
                       </button>
@@ -807,49 +1060,47 @@ export default function ProductDetails() {
               </div>
             )}
 
-            {/* ========================================================================= */}
-            {/* 3. SUBSCRIPTIONS PLANS (1M, 3M, 12M) */}
-            {/* ========================================================================= */}
+            {/* 3. SUBSCRIPTIONS PLANS */}
             {normalized.categoryType === 'Subscription' && (
-              <div className="space-y-4 bg-white/[0.02] border border-white/5 rounded-3xl p-6">
+              <div className="space-y-4 bg-[#121316] border border-white/10 rounded-2xl p-4 sm:p-6">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase tracking-[0.25em] text-[#00F0FF] flex items-center gap-1.5">
-                    <Layers size={13} /> Select Subscription Duration & Plan
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] flex items-center gap-1.5">
+                    <Layers size={14} /> {isAr ? 'اختر مدة الاشتراك' : 'Select Subscription Plan'}
                   </span>
-                  <span className="text-[9px] font-mono text-gray-500 uppercase">Instant Activation</span>
+                  <span className="text-[11px] font-mono text-gray-400">Instant Activation</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {normalized.subscriptionPlans.map(plan => {
+                  {normalized.subscriptionPlans.map((plan) => {
                     const isSelected = selectedSubPlanId === plan.id;
                     const planPrice = plan.price || product.price || 0;
-                    const finalPlanPrice = product.discount > 0 ? planPrice * (1 - product.discount / 100) : planPrice;
-                    const inStock = plan.stock > 0;
+                    const finalPlanPrice = applyVariantDiscount(planPrice);
+                    const inStock = plan.inStock;
 
                     return (
                       <button
                         key={plan.id}
                         type="button"
                         onClick={() => setSelectedSubPlanId(plan.id)}
-                        className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                        className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between ${
                           isSelected
-                            ? 'bg-[#00F0FF]/15 border-[#00F0FF] shadow-[0_0_20px_rgba(0,240,255,0.15)] ring-1 ring-[#00F0FF]'
+                            ? 'bg-[#00F0FF]/12 border-[#00F0FF] ring-1 ring-[#00F0FF]'
                             : 'bg-white/5 border-white/10 hover:bg-white/10'
                         }`}
                       >
                         <div>
-                          <div className="text-xs font-black uppercase text-white tracking-wider mb-1">
-                            {plan.duration}
-                          </div>
-                          <div className="text-[9px] text-gray-400 truncate">{plan.name}</div>
-                          <div className="text-sm font-black font-mono text-[#00F0FF] mt-2">
+                          <div className="text-xs font-black uppercase text-white mb-1">{plan.duration}</div>
+                          <div className="text-[11px] text-gray-400 truncate">{plan.name}</div>
+                          <div className="text-sm font-black font-mono text-[#00F0FF] mt-2 tabular-nums">
                             {formatPrice(finalPlanPrice)}
                           </div>
                         </div>
 
-                        <div className="text-[9px] font-mono font-bold uppercase mt-2 pt-2 border-t border-white/5">
-                          <span className={inStock ? "text-emerald-400" : "text-red-400"}>
-                            {inStock ? 'In Stock' : 'Out of Stock'}
+                        <div className="text-[11px] font-bold mt-2 pt-2 border-t border-white/5">
+                          <span className={inStock ? 'text-emerald-400' : 'text-red-400'}>
+                            {inStock
+                              ? t('product.in_stock', isAr ? 'متوفر' : 'In Stock')
+                              : t('product.out_of_stock', isAr ? 'نفذت الكمية' : 'Out of Stock')}
                           </span>
                         </div>
                       </button>
@@ -859,162 +1110,295 @@ export default function ProductDetails() {
               </div>
             )}
 
-            {/* ========================================================================= */}
-            {/* 4. HARDWARE SPEC & AVAILABILITY */}
-            {/* ========================================================================= */}
+            {/* 4. HARDWARE SPECS */}
             {normalized.categoryType === 'Hardware' && (
-              <div className="space-y-4 bg-white/[0.02] border border-white/5 rounded-3xl p-6">
-                <span className="text-[10px] font-black uppercase tracking-[0.25em] text-[#00F0FF] block">
-                  Hardware Specifications & Warranty
+              <div className="space-y-3 bg-[#121316] border border-white/10 rounded-2xl p-4 sm:p-6">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#00F0FF] block">
+                  {isAr ? 'حالة الجهاز والضمان' : 'Hardware Specifications & Warranty'}
                 </span>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-3 bg-white/5 rounded-xl border border-white/10">
-                    <span className="text-[9px] font-black uppercase text-gray-400 block">Condition</span>
-                    <span className="text-xs font-black text-white">{normalized.hardwareConfig.condition || 'Brand New Official'}</span>
+                    <span className="text-[11px] font-semibold text-gray-400 block">
+                      {isAr ? 'الحالة' : 'Condition'}
+                    </span>
+                    <span className="text-sm font-bold text-white">
+                      {normalized.hardwareConfig.condition || 'Brand New Official'}
+                    </span>
                   </div>
                   <div className="p-3 bg-white/5 rounded-xl border border-white/10">
-                    <span className="text-[9px] font-black uppercase text-gray-400 block">Agency Warranty</span>
-                    <span className="text-xs font-black text-emerald-400">{normalized.hardwareConfig.warranty || '1 Year Official'}</span>
+                    <span className="text-[11px] font-semibold text-gray-400 block">
+                      {isAr ? 'الضمان' : 'Official Warranty'}
+                    </span>
+                    <span className="text-sm font-bold text-emerald-400">
+                      {normalized.hardwareConfig.warranty || '1 Year Official'}
+                    </span>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Description */}
-            <div className="py-6 border-y border-white/5 space-y-3">
-              <h4 className="text-xs font-black uppercase tracking-[0.3em] text-gray-500 flex items-center gap-2">
-                <Info size={14} /> Product Details & Synopsis
-              </h4>
-              <p className="text-gray-400 text-sm leading-relaxed max-w-xl break-words whitespace-pre-wrap">
-                {product.description || product.shortDescription || "Unlock premium gaming content with instant verified digital fulfillment, full warranty backing, and 24/7 gamer support from ZeroLag."}
-              </p>
-            </div>
-
-            {/* Action Buttons & Strict Stock Validation */}
-            <div className="space-y-4 pt-2">
-              <div className="flex flex-col sm:flex-row gap-4">
+            {/* Purchase Action Row */}
+            <div className="space-y-3.5 pt-1">
+              <div className="flex flex-col sm:flex-row gap-3">
                 {/* Quantity Stepper */}
-                <div className="flex items-center bg-[#151619] border border-white/10 rounded-2xl h-[60px] px-2 w-full sm:w-40 shrink-0">
-                  <button 
+                <div className="flex items-center bg-[#121316] border border-white/10 rounded-xl h-13 px-2 w-full sm:w-36 shrink-0">
+                  <button
                     type="button"
-                    onClick={() => setQuantity(q => Math.max(availableStock > 0 ? 1 : 0, q - 1))}
-                    disabled={availableStock <= 0}
-                    className="flex-1 h-full flex items-center justify-center hover:bg-white/5 rounded-xl transition-colors text-gray-500 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                    onClick={() => setQuantity((q) => Math.max(activeVariant.inStock ? 1 : 0, q - 1))}
+                    disabled={!activeVariant.inStock || quantity <= 1}
+                    aria-label={isAr ? 'تقليل الكمية' : 'Decrease quantity'}
+                    className="flex-1 h-full flex items-center justify-center hover:bg-white/5 rounded-lg transition-colors text-gray-400 hover:text-white disabled:opacity-30"
                   >
-                    <Minus size={18} />
+                    <Minus size={16} />
                   </button>
-                  <span className="w-12 text-center text-lg font-black font-mono">{availableStock > 0 ? quantity : 0}</span>
-                  <button 
+                  <span className="w-10 text-center text-base font-black font-mono tabular-nums">
+                    {activeVariant.inStock ? quantity : 0}
+                  </span>
+                  <button
                     type="button"
-                    onClick={() => setQuantity(q => availableStock > 0 ? Math.min(availableStock, q + 1) : 0)}
-                    disabled={availableStock <= 0 || quantity >= availableStock}
-                    className="flex-1 h-full flex items-center justify-center hover:bg-white/5 rounded-xl transition-colors text-gray-500 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                    onClick={() => setQuantity((q) => (activeVariant.inStock ? Math.min(MAX_ORDER_QTY, q + 1) : 0))}
+                    disabled={!activeVariant.inStock || quantity >= MAX_ORDER_QTY}
+                    aria-label={isAr ? 'زيادة الكمية' : 'Increase quantity'}
+                    className="flex-1 h-full flex items-center justify-center hover:bg-white/5 rounded-lg transition-colors text-gray-400 hover:text-white disabled:opacity-30"
                   >
-                    <Plus size={18} />
+                    <Plus size={16} />
                   </button>
                 </div>
 
-                {/* Add to Cart Button (Strictly Disabled when availableStock is 0) */}
-                <button 
+                {/* Add to Cart Button */}
+                <button
                   type="button"
                   onClick={handleAddToCart}
-                  disabled={isInCart || availableStock <= 0}
-                  className={`w-full flex-1 px-8 py-5 rounded-2xl font-black uppercase tracking-widest flex items-center justify-center gap-3 transition-all duration-300 ${
-                    availableStock <= 0
-                      ? 'bg-red-500/10 text-red-400 border border-red-500/20 cursor-not-allowed opacity-60'
+                  disabled={isInCart || !activeVariant.inStock}
+                  className={`w-full flex-1 min-h-[52px] px-6 py-3.5 rounded-xl font-black uppercase tracking-wider text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-all ${
+                    !activeVariant.inStock
+                      ? 'bg-red-500/10 text-red-400 border border-red-500/20 cursor-not-allowed'
                       : isInCart || isAdded
-                        ? 'bg-green-500/20 text-green-400 border border-green-500/40 shadow-[0_0_20px_rgba(34,197,94,0.1)]' 
-                        : 'bg-[#00F0FF] text-[#0B0B0F] shadow-[0_0_30px_rgba(0,240,255,0.25)] hover:bg-[#33F3FF] hover:scale-[1.02] active:scale-95'
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                      : 'bg-[#00F0FF] text-[#0B0B0F] shadow-[0_0_24px_rgba(0,240,255,0.25)] hover:bg-[#33F3FF] active:scale-[0.99] cursor-pointer'
                   }`}
                 >
-                  <AnimatePresence mode="wait">
-                    {availableStock <= 0 ? (
-                      <motion.div
-                        key="outofstock"
-                        initial={{ opacity: 0, y: -5 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="flex items-center gap-2"
-                      >
-                        <AlertTriangle size={20} />
-                        <span>Out Of Stock</span>
-                      </motion.div>
-                    ) : isAdded || isInCart ? (
-                      <motion.div
-                        key="added"
-                        initial={{ opacity: 0, y: 5 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="flex items-center gap-2"
-                      >
-                        <Check size={20} />
-                        <span>Added to Cart</span>
-                      </motion.div>
-                    ) : (
-                      <motion.div
-                        key="add"
-                        initial={{ opacity: 0, y: -5 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="flex items-center gap-2"
-                      >
-                        <ShoppingCart size={20} />
-                        <span>Add to Cart ({formatPrice(finalPrice)})</span>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  {!activeVariant.inStock ? (
+                    <>
+                      <AlertTriangle size={18} />
+                      <span>{t('product.out_of_stock', 'Out of Stock')}</span>
+                    </>
+                  ) : isAdded || isInCart ? (
+                    <>
+                      <Check size={18} />
+                      <span>{t('product.added', 'Added to Cart')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShoppingCart size={18} />
+                      <span>
+                        {t('product.add_to_cart', 'Add to Cart')} &bull; {formatPrice(finalPrice)}
+                      </span>
+                    </>
+                  )}
                 </button>
               </div>
 
-              {/* Auxiliary Buttons */}
-              <div className="flex gap-4">
-                <button 
+              {/* Wishlist + Direct WhatsApp Row */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
                   type="button"
                   onClick={() => toggleWishlist(product.id)}
-                  className={`flex-1 px-6 py-3.5 border rounded-2xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2.5 transition-all ${
-                    isWishlisted 
-                      ? 'bg-[#FF005C] text-white border-[#FF005C] shadow-[0_0_30px_rgba(255,0,92,0.3)]' 
+                  className={`min-h-[46px] px-5 py-3 border rounded-xl font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    isWishlisted
+                      ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
                       : 'bg-white/5 text-white border-white/10 hover:bg-white/10'
                   }`}
                 >
-                  <Heart size={16} fill={isWishlisted ? "currentColor" : "none"} />
-                  {isWishlisted ? 'Saved in Vault' : 'Add to Wishlist'}
+                  <Heart size={15} fill={isWishlisted ? 'currentColor' : 'none'} />
+                  <span>
+                    {isWishlisted
+                      ? isAr
+                        ? 'محفوظ في المفضلة'
+                        : 'Saved in Wishlist'
+                      : isAr
+                      ? 'أضف للمفضلة'
+                      : 'Add to Wishlist'}
+                  </span>
                 </button>
 
-                <a 
+                <a
                   href={whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 px-6 py-3.5 bg-[#25D366]/10 text-[#25D366] border border-[#25D366]/30 rounded-2xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2.5 hover:bg-[#25D366] hover:text-white transition-all group"
+                  className="min-h-[46px] px-5 py-3 bg-[#25D366]/10 text-[#25D366] border border-[#25D366]/30 rounded-xl font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-2 hover:bg-[#25D366] hover:text-black transition-all"
                 >
-                  <MessageSquare size={16} className="group-hover:scale-110 transition-transform" />
-                  Order on WhatsApp
+                  <MessageSquare size={15} />
+                  <span>{isAr ? 'استفسار عبر واتساب' : 'Order via WhatsApp'}</span>
                 </a>
               </div>
             </div>
 
-            {/* Guarantees */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-6 border-t border-white/5">
-              <div className="flex items-center gap-2.5">
-                <Zap className="text-[#00F0FF]" size={18} />
-                <div className="text-[9px] uppercase font-black tracking-widest text-gray-400">Instant Delivery</div>
+            {/* Trust Guarantees */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-white/10 text-xs text-gray-300 font-semibold">
+              <div className="flex items-center gap-2">
+                <Zap className="text-[#00F0FF] shrink-0" size={16} />
+                <span>{isAr ? 'تسليم فوري بعد التحقق' : 'Instant Dispatch'}</span>
               </div>
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="text-[#00F0FF]" size={18} />
-                <div className="text-[9px] uppercase font-black tracking-widest text-gray-400">Full Warranty</div>
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="text-[#00F0FF] shrink-0" size={16} />
+                <span>{isAr ? 'ضمان رسمي لمدة عام' : '1-Year Full Warranty'}</span>
               </div>
-              <div className="flex items-center gap-2.5">
-                <Phone className="text-[#00F0FF]" size={18} />
-                <div className="text-[9px] uppercase font-black tracking-widest text-gray-400">24/7 Gamer Support</div>
+              <div className="flex items-center gap-2">
+                <Phone className="text-[#00F0FF] shrink-0" size={16} />
+                <span>{isAr ? 'دعم فني 24/7' : '24/7 Gamer Support'}</span>
               </div>
             </div>
-
-            {/* Reviews Section */}
-            <div className="pt-10">
-              <ReviewSection productId={id!} />
-            </div>
-
           </motion.div>
+        </div>
 
+        {/* 3. FULL-WIDTH PRODUCT DETAILS & SYNOPSIS */}
+        <section className="bg-[#121316] border border-white/10 rounded-2xl sm:rounded-3xl p-5 sm:p-8 lg:p-10 space-y-4">
+          <div className="flex items-center gap-2.5 text-sm font-extrabold uppercase tracking-wider text-[#00F0FF]">
+            <Info size={18} />
+            <h2>{isAr ? 'نظرة عامة وتفاصيل المنتج' : 'About This Title'}</h2>
+          </div>
+          <p className="text-gray-300 text-sm sm:text-base leading-relaxed max-w-4xl whitespace-pre-wrap">
+            {product.description ||
+              product.shortDescription ||
+              (isAr
+                ? 'استمتع بأفضل تجربة لعب مع تسليم رقمي فوري وضمان شامل لمدة عام ودعم فني متواصل من ZeroLag.'
+                : 'Experience this release with verified digital delivery, official 1-year warranty coverage, and dedicated gamer support from ZeroLag.')}
+          </p>
+        </section>
+
+        {/* 4. FULL-WIDTH CUSTOMER REVIEWS */}
+        <section className="pt-2">
+          <ReviewSection productId={id!} />
+        </section>
+
+        {/* 5. RELATED PRODUCTS HORIZONTAL CAROUSEL */}
+        {relatedProducts.length > 0 && (
+          <div className="pt-6 border-t border-white/10">
+            <ProductCarousel
+              title={isAr ? 'منتجات مشابهة' : 'Related Releases'}
+              subtitle={
+                isAr
+                  ? 'اختيارات إضافية قد تعجبك جاهزة للتسليم الفوري'
+                  : 'Similar games and digital items ready for instant delivery'
+              }
+              products={relatedProducts}
+              viewAllLink="/shop"
+              viewAllLabel={isAr ? 'تصفح المتجر' : 'View Catalog'}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* COMPACT MOBILE STICKY ADD-TO-CART BAR */}
+      <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-[#121316]/95 backdrop-blur-xl border-t border-white/10 px-3.5 py-2.5 shadow-[0_-10px_30px_rgba(0,0,0,0.65)]">
+        <div className="flex items-center justify-between gap-3 max-w-xl mx-auto">
+          <div className="min-w-0">
+            <div className="text-[11px] font-semibold text-gray-400 truncate">{activeVariant.label}</div>
+            <div className="text-base font-black text-[#00F0FF] font-mono tabular-nums">
+              {formatPrice(finalPrice)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleAddToCart}
+            disabled={isInCart || !activeVariant.inStock}
+            className={`min-h-[44px] px-5 rounded-xl font-black uppercase tracking-wider text-xs flex items-center justify-center gap-2 shrink-0 transition-all ${
+              !activeVariant.inStock
+                ? 'bg-red-500/15 text-red-400 border border-red-500/30 cursor-not-allowed'
+                : isInCart || isAdded
+                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                : 'bg-[#00F0FF] text-[#0B0B0F] hover:bg-[#33F3FF]'
+            }`}
+          >
+            {!activeVariant.inStock ? (
+              <span>{t('product.out_of_stock', 'Out of Stock')}</span>
+            ) : isAdded || isInCart ? (
+              <>
+                <Check size={15} />
+                <span>{t('product.added', 'Added')}</span>
+              </>
+            ) : (
+              <>
+                <ShoppingCart size={15} />
+                <span>{t('product.add_to_cart', 'Add to Cart')}</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
+
+      {/* LIGHTBOX IMAGE ZOOM MODAL */}
+      <AnimatePresence>
+        {isLightboxOpen && activeSrc && (
+          <div className="fixed inset-0 z-[300] flex items-center justify-center p-3 sm:p-6 bg-black/92 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setIsLightboxOpen(false)}
+              aria-label={isAr ? 'إغلاق' : 'Close'}
+              className="fixed top-4 end-4 z-20 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+            >
+              <X size={20} />
+            </button>
+
+            {galleryList.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLightboxError(false);
+                    setActiveMediaUrl(galleryList[(activeMediaIndex - 1 + galleryList.length) % galleryList.length]);
+                  }}
+                  aria-label="Previous image"
+                  className="fixed start-3 sm:start-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+                >
+                  <ChevronLeft size={20} className={isRTL ? 'rotate-180' : ''} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLightboxError(false);
+                    setActiveMediaUrl(galleryList[(activeMediaIndex + 1) % galleryList.length]);
+                  }}
+                  aria-label="Next image"
+                  className="fixed end-3 sm:end-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+                >
+                  <ChevronRight size={20} className={isRTL ? 'rotate-180' : ''} />
+                </button>
+              </>
+            )}
+
+            {lightboxError ? (
+              <div
+                onClick={() => setIsLightboxOpen(false)}
+                className="flex flex-col items-center justify-center gap-3 p-10 rounded-2xl bg-[#121316] border border-white/10 text-center max-w-sm"
+              >
+                <Gamepad2 size={36} className="text-[#00F0FF]" />
+                <p className="text-sm font-bold text-white">{displayName}</p>
+                <p className="text-xs text-gray-400">{isAr ? 'الصورة غير متوفرة حالياً' : 'Preview image unavailable'}</p>
+              </div>
+            ) : (
+              <motion.img
+                key={activeSrc}
+                initial={{ scale: 0.94, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.94, opacity: 0 }}
+                src={activeSrc}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                onLoad={(e) => {
+                  if (e.currentTarget.naturalWidth <= 2 || e.currentTarget.naturalHeight <= 2) {
+                    setLightboxError(true);
+                  }
+                }}
+                onError={() => setLightboxError(true)}
+                className="max-w-full max-h-[88dvh] object-contain rounded-xl shadow-2xl"
+                onClick={() => setIsLightboxOpen(false)}
+              />
+            )}
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

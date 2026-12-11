@@ -1,108 +1,164 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Timer, Zap, ChevronRight, ShoppingCart } from 'lucide-react';
+import { Zap, SlidersHorizontal, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatPrice } from '../lib/utils';
+import {
+  ProductPriceSummary,
+  formatPriceRange,
+  formatOriginalPriceRange,
+} from '../lib/productNormalizer';
+import { ProductImage } from './ProductImage';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface FlashSaleProps {
   productId: string;
   name: string;
+  nameAr?: string;
   price: number;
+  priceSummary?: ProductPriceSummary;
   discount: number;
   imageUrl: string;
+  category?: string;
   endTime: Date;
 }
 
-export default function FlashSale({ productId, name, price, discount, imageUrl, endTime }: FlashSaleProps) {
+export default function FlashSale({
+  productId,
+  name,
+  nameAr,
+  price,
+  priceSummary,
+  discount,
+  imageUrl,
+  category = '',
+  endTime,
+}: FlashSaleProps) {
+  const { language, isRTL, t } = useLanguage();
+  const isAr = language === 'ar';
+
   const [timeLeft, setTimeLeft] = useState({
     hours: 0,
     minutes: 0,
-    seconds: 0
+    seconds: 0,
   });
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      const now = new Date().getTime();
+    const updateTimer = () => {
+      const now = Date.now();
       const distance = endTime.getTime() - now;
-
-      if (distance < 0) {
-        clearInterval(timer);
+      if (distance <= 0) {
+        setTimeLeft({ hours: 0, minutes: 0, seconds: 0 });
         return;
       }
-
       setTimeLeft({
         hours: Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),
         minutes: Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60)),
-        seconds: Math.floor((distance % (1000 * 60)) / 1000)
+        seconds: Math.floor((distance % (1000 * 60)) / 1000),
       });
-    }, 1000);
+    };
 
+    updateTimer();
+    const timer = setInterval(updateTimer, 1000);
     return () => clearInterval(timer);
   }, [endTime]);
 
   const finalPrice = price * (1 - discount / 100);
+  const priceDisplay = priceSummary
+    ? formatPriceRange(priceSummary, formatPrice, t('product.unavailable', 'Unavailable'))
+    : formatPrice(finalPrice);
+  const originalPriceDisplay = priceSummary
+    ? formatOriginalPriceRange(priceSummary, formatPrice)
+    : formatPrice(price);
+  const displayName = isAr && nameAr ? nameAr : name;
+  const isHardware = category.toLowerCase().includes('hardware');
 
   return (
-    <div className="bg-[#FF005C] rounded-[2.5rem] overflow-hidden relative group">
-      <div className="absolute inset-0 bg-gradient-to-br from-[#FF005C] via-[#FF005C] to-[#8000FF] opacity-90"></div>
-      
-      {/* Background patterns */}
-      <div className="absolute inset-0 opacity-10 pointer-events-none overflow-hidden">
-        <div className="absolute top-0 right-0 text-[200px] font-black leading-none -rotate-12 translate-x-20 -translate-y-20 select-none">SALE</div>
-      </div>
+    <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-[#00F0FF]/25 bg-gradient-to-br from-[#121624] via-[#121319] to-[#1A1330] shadow-2xl">
+      {/* Subtle ambient glow accents */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 -end-24 w-72 h-72 rounded-full bg-[#00F0FF]/12 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 -start-24 w-72 h-72 rounded-full bg-[#6C5CE7]/20 blur-3xl"
+      />
 
-      <div className="relative p-8 lg:p-12 grid grid-cols-1 lg:grid-cols-[1fr_350px] gap-12 items-center">
-        <div className="space-y-8">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="px-4 py-2 bg-white text-[#FF005C] rounded-full text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-2 shadow-xl animate-pulse">
+      <div className="relative p-5 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+        <div className="lg:col-span-8 space-y-5 min-w-0 text-start">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-[#00F0FF] text-[#0B0B0F] rounded-full text-xs font-black uppercase tracking-wider shadow-lg">
               <Zap size={14} fill="currentColor" />
-              Neural Flash Drop
-            </div>
-            <div className="flex gap-2">
+              <span>{isAr ? 'عرض محدود' : 'Flash Deal'}</span>
+              <span>-{discount}%</span>
+            </span>
+
+            <div className="flex items-center gap-1.5" dir="ltr">
               {[timeLeft.hours, timeLeft.minutes, timeLeft.seconds].map((t, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <div className="w-12 h-14 bg-black/20 backdrop-blur-md rounded-xl flex items-center justify-center text-xl font-black border border-white/10">
+                <div key={i} className="flex items-center gap-1.5">
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 bg-[#0B0B0F]/80 border border-white/15 rounded-xl flex items-center justify-center text-sm sm:text-base font-black text-white tabular-nums">
                     {t.toString().padStart(2, '0')}
                   </div>
-                  {i < 2 && <span className="font-black text-white/50 text-xl">:</span>}
+                  {i < 2 && <span className="font-bold text-gray-500 text-base">:</span>}
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="space-y-4">
-            <h2 className="text-4xl lg:text-6xl font-black uppercase tracking-tighter leading-none italic">
-              {name}
+          <div className="space-y-2">
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-white leading-tight">
+              {displayName}
             </h2>
-            <p className="text-white/70 text-sm max-w-lg font-medium leading-relaxed uppercase tracking-wider">
-              Limited inventory remaining in the vault. Sync now before the neural link expires.
+            <p className="text-gray-300 text-xs sm:text-sm max-w-xl leading-relaxed">
+              {isAr
+                ? 'خصم لفترة محدودة على أحد أبرز إصدارات المتجر مع تسليم رقمي فوري وضمان شامل.'
+                : 'Limited-time offer on one of our most popular releases, ready for instant dispatch with 1-year warranty coverage.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-8">
-            <div className="space-y-1">
-              <div className="text-white/40 text-xs font-bold line-through tracking-widest">{formatPrice(price)}</div>
-              <div className="text-4xl font-black text-white drop-shadow-[0_0_20px_rgba(255,255,255,0.4)]">{formatPrice(finalPrice)}</div>
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-1">
+            <div>
+              {originalPriceDisplay && (
+                <div className="text-gray-400 text-xs font-semibold line-through tabular-nums">
+                  {originalPriceDisplay}
+                </div>
+              )}
+              <div className="text-2xl sm:text-3xl font-black text-[#00F0FF] tabular-nums">
+                {priceDisplay}
+              </div>
             </div>
-            <Link 
+
+            <Link
               to={`/product/${productId}`}
-              className="px-10 py-5 bg-white text-[#FF005C] rounded-2xl font-black uppercase tracking-[0.2em] text-xs hover:scale-105 transition-all shadow-2xl flex items-center gap-3"
+              className="px-6 py-3.5 bg-[#00F0FF] hover:bg-[#33F3FF] text-[#0B0B0F] rounded-xl font-black uppercase tracking-wider text-xs transition-all shadow-[0_0_24px_rgba(0,240,255,0.25)] inline-flex items-center gap-2.5"
             >
-              Secure Drop <ShoppingCart size={18} />
+              <SlidersHorizontal size={16} />
+              <span>{t('product.choose_options', isAr ? 'اختر النسخة' : 'Choose Options')}</span>
+              <ArrowRight size={14} className={isRTL ? 'rotate-180' : ''} />
             </Link>
           </div>
         </div>
 
-        <div className="relative h-[300px] lg:h-[400px] flex items-center justify-center">
-           <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/20 to-transparent rounded-[50%] blur-3xl"></div>
-           <motion.img 
-            initial={{ y: 20 }}
-            animate={{ y: -20 }}
-            transition={{ repeat: Infinity, repeatType: 'mirror', duration: 3, ease: 'easeInOut' }}
-            src={imageUrl} 
-            alt={name} 
-            className="relative z-10 w-full h-full object-contain drop-shadow-[0_40px_60px_rgba(0,0,0,0.5)]"
-           />
+        <div className="lg:col-span-4 flex items-center justify-center">
+          <Link to={`/product/${productId}`} className="block group">
+            <motion.div
+              whileHover={{ y: -4 }}
+              transition={{ duration: 0.25 }}
+              className="w-[160px] sm:w-[190px] lg:w-[215px] aspect-[2/3] rounded-2xl overflow-hidden border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.65)] bg-[#0B0C10]"
+            >
+              <ProductImage
+                src={imageUrl}
+                alt={displayName}
+                role={isHardware ? 'logo' : 'cover'}
+                fit={isHardware ? 'contain' : 'cover'}
+                paddingClassName={isHardware ? 'p-3' : ''}
+                priority
+                aspectRatio="w-full h-full"
+                hoverZoom
+              />
+            </motion.div>
+          </Link>
         </div>
       </div>
     </div>

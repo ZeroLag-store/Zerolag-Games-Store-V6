@@ -12,9 +12,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import { db, OperationType, handleFirestoreError } from '../firebase';
 import { collection, serverTimestamp, doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { apiService } from '../lib/apiService';
-import { uploadMedia } from '../lib/storageHelper';
+import { uploadPaymentReceipt } from '../lib/storageHelper';
+import { SafeImage } from '../components/SafeImage';
+import { ProductImage } from '../components/ProductImage';
 import { cleanFirestoreData, safeAddDoc, safeUpdateDoc } from '../lib/firestoreUtils';
-import { resolveVariantStock, formatItemVersion, applyInventoryDecrement } from '../lib/productNormalizer';
+import { resolveVariantStock, formatItemVersion } from '../lib/productNormalizer';
 
 export default function Checkout() {
   const { cart, clearCart, showToast, user, storeSettings } = useAuth();
@@ -64,7 +66,7 @@ export default function Checkout() {
   // Clipboard copies
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
-  // Cloudinary Upload progress and states
+  // Payment Receipt R2 Upload progress and states
   const [screenshotUrl, setScreenshotUrl] = useState('');
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
@@ -171,8 +173,8 @@ export default function Checkout() {
     setUploadProgress(0);
 
     try {
-      showToast('Initiating Cloudinary upload stream...');
-      const response = await uploadMedia(file, (percent) => {
+      showToast('Uploading payment receipt...');
+      const response = await uploadPaymentReceipt(file, (percent) => {
         setUploadProgress(percent);
       });
       setScreenshotUrl(response.url);
@@ -216,22 +218,19 @@ export default function Checkout() {
     setLoading(true);
 
     try {
-      // 1. Validate available stock against live DB before settling order & prepare decrements
-      const productUpdates: { ref: any; updatedData: any; prodId: string }[] = [];
-
+      // 1. Validate product existence & boolean availability via sanitized public catalog API
+      // Authoritative quantity/stock validation happens server-side inside POST /api/orders.
       for (const item of cart) {
         const prodId = item.baseProductId || item.id;
-        const prodRef = doc(db, 'products', prodId);
-        const prodSnap = await getDoc(prodRef);
+        const prodData = await apiService.getCatalogProduct(prodId);
 
-        if (!prodSnap.exists()) {
+        if (!prodData) {
           showToast(`Error: Product "${item.name}" no longer exists.`);
           isSubmittingRef.current = false;
           setLoading(false);
           return;
         }
 
-        const prodData = prodSnap.data();
         if (prodData.stockStatus === 'Out of Stock') {
           showToast(`Error: "${item.name}" is out of stock.`);
           isSubmittingRef.current = false;
@@ -239,27 +238,14 @@ export default function Checkout() {
           return;
         }
 
-        // Determine stock count using universal type-aware inventory resolution
-        const { stock: available, label: variantLabel } = resolveVariantStock(prodData, item);
+        const { isAvailable, label: variantLabel } = resolveVariantStock(prodData, item);
 
-        if (available <= 0) {
-          showToast(`Error: "${item.name}" (${variantLabel}) is completely out of stock.`);
+        if (!isAvailable) {
+          showToast(`Error: "${item.name}" (${variantLabel}) is currently out of stock.`);
           isSubmittingRef.current = false;
           setLoading(false);
           return;
         }
-
-        const reqQty = item.quantity || 1;
-        if (reqQty > available) {
-          showToast(`Error: Only ${available} units of "${item.name}" (${variantLabel}) are available in stock.`);
-          isSubmittingRef.current = false;
-          setLoading(false);
-          return;
-        }
-
-        // Calculate decremented product inventory
-        const updatedData = applyInventoryDecrement(prodData, item, reqQty);
-        productUpdates.push({ ref: prodRef, updatedData, prodId });
       }
 
       // Primary cart item details for order metadata
@@ -333,86 +319,71 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
           }
         } : {}),
 
-        // Legacy compatibility properties
+        // Authoritative server item payload
         items: cart.map(item => ({
-          id: item.id,
+          id: item.baseProductId || item.id,
+          baseProductId: item.baseProductId || item.id,
           name: item.name,
           price: item.price * (1 - (item.discount || 0) / 100),
           quantity: item.quantity || 1,
-          slotType: item.selectedSlotType || 'SECONDARY'
+          selectedSlotType: item.selectedSlotType || 'SECONDARY',
+          slotType: item.selectedSlotType || 'SECONDARY',
+          selectedPlatform: item.selectedPlatform,
+          selectedVersion: item.selectedVersion
         })),
         total: total,
         userEmail: customerEmail.trim()
       };
 
-      // 2. Decrement inventory for each ordered product in Firestore
-      for (const update of productUpdates) {
-        try {
-          await safeUpdateDoc(update.ref, update.updatedData);
-        } catch (stockErr) {
-          console.warn(`Failed to decrement inventory for product ${update.prodId}:`, stockErr);
-        }
-      }
+      // 2. Submit order to server-authoritative backend processing API
+      // The server cryptographically validates the token, inspects live catalog products,
+      // validates stock and non-negative quantities, calculates authoritative prices and totals,
+      // generates the verified receipt, persists the order, and updates inventory.
+      const serverResponse = await apiService.processOrder(orderData);
+      const finalOrderId = serverResponse.orderId || orderId;
+      const finalTotal = typeof serverResponse.authoritativeTotal === 'number' ? serverResponse.authoritativeTotal : total;
 
-      // 3. Write order record directly to Firestore orders collection
-      await safeAddDoc(collection(db, 'orders'), {
-        ...cleanFirestoreData(orderData),
-        createdAt: serverTimestamp() // Set Firestore accurate stamp
-      });
-
-      // 4. Lock placed order specifics in state before clearing cart
+      // 3. Lock placed order specifics in state with authoritative server values
       setPlacedOrder({
-        orderId,
+        orderId: finalOrderId,
         productNames,
         selectedVersions,
         totalQty,
-        totalPrice: total
+        totalPrice: finalTotal
       });
 
-      // 5. CRITICAL IMMEDIATE UI TRANSITION:
-      // Transition immediately to WhatsApp confirmation step and clear cart
+      // 4. Transition immediately to WhatsApp confirmation step and clear cart
       setStep(5);
       clearCart();
-      showToast('Order saved! Please confirm via WhatsApp.');
+      showToast('Order verified and registered! Please confirm payment via WhatsApp.');
 
-      // 6. NON-BLOCKING BACKGROUND PROCESSING:
-      // Handle proxy logs, notifications, and AI analysis asynchronously without delaying UI
+      // 5. Asynchronous notification dispatch in background
       const cartSnapshot = [...cart];
       (async () => {
         try {
-          await apiService.processOrder({
-            ...orderData,
-            status: 'completed'
-          });
-        } catch (backendErr) {
-          console.warn('Background backend order proxy bypassed:', backendErr);
-        }
-
-        try {
           await apiService.sendOrderNotification({
-            orderId: orderData.orderId,
+            orderId: finalOrderId,
             customerEmail: orderData.customerEmail,
             customerPhone: orderData.customerPhone,
             customerName: orderData.customerName,
             items: orderData.items,
-            total: orderData.total,
-            status: orderData.status
+            total: finalTotal,
+            status: 'Pending Payment Verification'
           });
         } catch (notifyErr) {
-          console.warn('Background notification dispatch bypassed:', notifyErr);
+          console.warn('Background notification dispatch note:', notifyErr);
         }
 
         try {
           await apiService.getAIInsights(cartSnapshot);
         } catch (aiErr) {
-          console.warn('Background AI insights processor bypassed:', aiErr);
+          console.warn('Background AI insights processor note:', aiErr);
         }
       })();
 
-    } catch (e) {
-      console.error('Firestore order settlement crash:', e);
-      handleFirestoreError(e, OperationType.WRITE, 'orders');
-      showToast('Failed to save order. Please check your connection and try again.');
+    } catch (e: any) {
+      console.error('Order checkout processing error:', e);
+      showToast(e?.message || 'Failed to place order. Please review your cart items and try again.');
     } finally {
       setLoading(false);
       isSubmittingRef.current = false;
@@ -462,7 +433,7 @@ Please confirm my order.`;
         </div>
         <div className="space-y-2">
           <h2 className="text-2xl font-black uppercase tracking-tight">Your Cart is Empty</h2>
-          <p className="text-xs text-gray-500 font-bold uppercase tracking-widest leading-relaxed">No loot detected in your current transmission buffer.</p>
+          <p className="text-xs text-gray-500 font-bold uppercase tracking-widest leading-relaxed">Add games, subscriptions, or gaming gear to begin checkout.</p>
         </div>
         <Link to="/shop" className="px-8 py-4 bg-[#00F0FF] text-black rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#33F3FF] transition-all">
           Browse Store
@@ -472,36 +443,37 @@ Please confirm my order.`;
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <div className="zl-container py-8 sm:py-10">
       
       {/* Header and Back Link */}
       {step !== 5 && (
-        <div className="flex items-center gap-4 mb-10">
+        <div className="flex items-center gap-4 mb-8 sm:mb-10">
           <button 
             type="button"
+            aria-label="Go back"
             onClick={() => {
               if (step > 1) setStep(step - 1);
               else navigate('/shop');
             }}
-            className="p-3 bg-white/5 hover:bg-white/10 rounded-xl transition-all text-gray-400 hover:text-white"
+            className="p-3 bg-white/5 hover:bg-white/10 rounded-xl transition-all text-gray-400 hover:text-white shrink-0"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={18} className="rtl:rotate-180" />
           </button>
-          <h1 className="text-3xl font-black uppercase tracking-tighter">
+          <h1 className="text-2xl sm:text-3xl font-black uppercase tracking-tighter">
             SECURE <span className="text-[#00F0FF]">CHECKOUT</span>
           </h1>
         </div>
       )}
 
       {/* Main Grid View */}
-      <div className={`grid grid-cols-1 ${step === 5 ? 'max-w-2xl mx-auto' : 'lg:grid-cols-12'} gap-10`}>
+      <div className={`grid grid-cols-1 ${step === 5 ? 'max-w-2xl mx-auto' : 'lg:grid-cols-12'} gap-6 lg:gap-10`}>
         
         {/* Left Side: Step Wizard Core */}
-        <div className={step === 5 ? 'w-full' : 'lg:col-span-8 space-y-8'}>
+        <div className={step === 5 ? 'w-full' : 'lg:col-span-8 space-y-6 sm:space-y-8 min-w-0'}>
           
           {/* Progress Indicators */}
           {step !== 5 && (
-            <div className="grid grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
               {[1, 2, 3, 4].map((s) => (
                 <div key={s} className="flex flex-col gap-2">
                   <div className={`h-1 hover:opacity-100 transition-all duration-300 rounded-full ${step >= s ? 'bg-[#00F0FF]' : 'bg-white/5'}`}></div>
@@ -518,7 +490,7 @@ Please confirm my order.`;
           )}
 
           {/* Form and Interaction Box */}
-          <div className="bg-[#151619]/60 border border-white/5 rounded-[2rem] p-8 md:p-10 shadow-xl backdrop-blur-md">
+          <div className="bg-[#151619]/60 border border-white/5 rounded-3xl sm:rounded-[2rem] p-5 sm:p-8 md:p-10 shadow-xl backdrop-blur-md">
             
             <AnimatePresence mode="wait">
               
@@ -662,8 +634,8 @@ Please confirm my order.`;
                   )}
 
                   {/* PROFESSIONAL ORDER SUMMARY CARD */}
-                  <div className="p-6 bg-black/40 border border-[#00F0FF]/30 rounded-2xl relative overflow-hidden space-y-6">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-[#00F0FF]/5 rounded-full blur-2xl pointer-events-none"></div>
+                  <div className="p-5 sm:p-6 bg-black/40 border border-[#00F0FF]/30 rounded-2xl relative overflow-hidden space-y-6">
+                    <div className="absolute top-0 end-0 w-32 h-32 bg-[#00F0FF]/5 rounded-full blur-2xl pointer-events-none"></div>
                     
                     <div className="flex justify-between items-center border-b border-white/5 pb-3">
                       <div className="text-xs font-black uppercase tracking-widest text-white">
@@ -785,7 +757,7 @@ Please confirm my order.`;
                             key={method.id}
                             type="button"
                             onClick={() => setPaymentMethod(method.name)}
-                            className={`p-5 rounded-2xl border text-left flex items-start gap-4 transition-all duration-300 ${
+                            className={`p-5 rounded-2xl border text-start flex items-start gap-4 transition-all duration-300 ${
                               isSelected 
                                 ? 'bg-[#00F0FF]/10 border-[#00F0FF] shadow-[0_0_25px_rgba(0,240,255,0.08)]' 
                                 : 'bg-[#0B0B0F]/50 border-white/5 hover:border-white/20 hover:bg-white/[0.01]'
@@ -825,7 +797,7 @@ Please confirm my order.`;
                             key={method.id}
                             type="button"
                             onClick={() => setPaymentMethod(method.id)}
-                            className={`p-5 rounded-2xl border text-left flex items-start gap-4 transition-all duration-300 ${
+                            className={`p-5 rounded-2xl border text-start flex items-start gap-4 transition-all duration-300 ${
                               isSelected 
                                 ? 'bg-[#00F0FF]/10 border-[#00F0FF] shadow-[0_0_25px_rgba(0,240,255,0.08)]' 
                                 : 'bg-[#0B0B0F]/50 border-white/5 hover:border-white/20 hover:bg-white/[0.01]'
@@ -849,7 +821,7 @@ Please confirm my order.`;
                     )}
                   </div>
 
-                  <div className="flex gap-4">
+                  <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                     <button
                       type="button"
                       onClick={() => setStep(1)}
@@ -904,8 +876,9 @@ Please confirm my order.`;
                                 <span className="text-white font-black mt-1 text-sm tracking-wider">{matchedDynamic.number}</span>
                                 <button 
                                   type="button"
+                                  aria-label="Copy payment coordinate"
                                   onClick={() => copyToClipboard(matchedDynamic.number, matchedDynamic.name)}
-                                  className="absolute right-4 top-4 text-gray-500 hover:text-[#00F0FF] transition-colors cursor-pointer"
+                                  className="absolute end-4 top-4 text-gray-500 hover:text-[#00F0FF] transition-colors cursor-pointer"
                                 >
                                   {copiedField === matchedDynamic.name ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
                                 </button>
@@ -928,8 +901,8 @@ Please confirm my order.`;
                               {matchedDynamic.qrImage && (
                                 <div className="bg-[#0B0B0F] p-5 rounded-2xl border border-white/5 text-center space-y-3">
                                   <span className="text-[8px] text-gray-500 uppercase tracking-widest font-black font-mono block">SCAN QR CODE GRAPHIC TO PAY</span>
-                                  <div className="w-48 h-48 mx-auto border border-white/10 rounded-2xl p-2.5 bg-white flex items-center justify-center">
-                                    <img src={matchedDynamic.qrImage} alt="QR Code Scan" className="max-w-full max-h-full object-contain" referrerPolicy="no-referrer" />
+                                  <div className="w-48 h-48 mx-auto border border-white/10 rounded-2xl p-2.5 bg-white flex items-center justify-center overflow-hidden">
+                                    <SafeImage src={matchedDynamic.qrImage} alt="QR Code Scan" className="max-w-full max-h-full object-contain" referrerPolicy="no-referrer" />
                                   </div>
                                 </div>
                               )}
@@ -968,8 +941,9 @@ Please confirm my order.`;
                                     <span className="text-white font-black mt-1 text-sm">{paymentSettings.instaPayUsername}</span>
                                     <button 
                                       type="button"
+                                      aria-label="Copy InstaPay address"
                                       onClick={() => copyToClipboard(paymentSettings.instaPayUsername, 'InstaPay Address')}
-                                      className="absolute right-4 top-4 text-gray-500 hover:text-[#00F0FF] transition-colors"
+                                      className="absolute end-4 top-4 text-gray-500 hover:text-[#00F0FF] transition-colors"
                                     >
                                       {copiedField === 'InstaPay Address' ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
                                     </button>
@@ -990,8 +964,9 @@ Please confirm my order.`;
                                 <span className="text-white font-black mt-1.5 text-base tracking-wider">{paymentSettings.vodafoneCashNumber}</span>
                                 <button 
                                   type="button"
+                                  aria-label="Copy Vodafone Cash number"
                                   onClick={() => copyToClipboard(paymentSettings.vodafoneCashNumber, 'Vodafone Wallet')}
-                                  className="absolute right-4 top-5 text-gray-500 hover:text-[#00F0FF] transition-colors"
+                                  className="absolute end-4 top-5 text-gray-500 hover:text-[#00F0FF] transition-colors"
                                 >
                                   {copiedField === 'Vodafone Wallet' ? <Check size={16} className="text-green-400" /> : <Copy size={16} />}
                                 </button>
@@ -1010,8 +985,9 @@ Please confirm my order.`;
                                 <span className="text-white font-black mt-1.5 text-base tracking-wider">{paymentSettings.fawryNumber}</span>
                                 <button 
                                   type="button"
+                                  aria-label="Copy Fawry number"
                                   onClick={() => copyToClipboard(paymentSettings.fawryNumber, 'Fawry ID')}
-                                  className="absolute right-4 top-5 text-gray-500 hover:text-[#00F0FF] transition-colors"
+                                  className="absolute end-4 top-5 text-gray-500 hover:text-[#00F0FF] transition-colors"
                                 >
                                   {copiedField === 'Fawry ID' ? <Check size={16} className="text-green-400" /> : <Copy size={16} />}
                                 </button>
@@ -1030,8 +1006,9 @@ Please confirm my order.`;
                                 <span className="text-white font-black mt-1.5 text-base tracking-wider text-purple-400">{paymentSettings.teldaUsername}</span>
                                 <button 
                                   type="button"
+                                  aria-label="Copy Telda username"
                                   onClick={() => copyToClipboard(paymentSettings.teldaUsername, 'Telda Username')}
-                                  className="absolute right-4 top-5 text-gray-500 hover:text-[#00F0FF] transition-colors"
+                                  className="absolute end-4 top-5 text-gray-500 hover:text-[#00F0FF] transition-colors"
                                 >
                                   {copiedField === 'Telda Username' ? <Check size={16} className="text-green-400" /> : <Copy size={16} />}
                                 </button>
@@ -1070,7 +1047,7 @@ Please confirm my order.`;
                     })()}
                   </div>
 
-                  <div className="flex gap-4">
+                  <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                     <button
                       type="button"
                       onClick={() => setStep(2)}
@@ -1123,8 +1100,11 @@ Please confirm my order.`;
                       
                       {uploadSuccess && screenshotUrl ? (
                         <div className="space-y-3">
-                          <CheckCircle2 className="text-green-400 mx-auto" size={40} />
+                          <CheckCircle2 className="text-green-400 mx-auto" size={32} />
                           <div className="text-xs font-black text-white uppercase">Upload Completed!</div>
+                          <div className="w-28 h-28 mx-auto rounded-xl overflow-hidden border border-[#00F0FF]/30 bg-[#0B0B0F]">
+                            <SafeImage src={screenshotUrl} alt="Payment receipt preview" className="w-full h-full object-cover" />
+                          </div>
                           <div className="max-w-[200px] mx-auto truncate text-[9px] text-[#00F0FF] font-mono border border-[#00F0FF]/25 py-1.5 px-3 rounded-lg bg-[#00F0FF]/5">
                             {screenshotUrl}
                           </div>
@@ -1183,7 +1163,7 @@ Please confirm my order.`;
                     </div>
                   )}
 
-                  <div className="flex gap-4">
+                  <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                     <button
                       type="button"
                       onClick={() => setStep(3)}
@@ -1213,9 +1193,8 @@ Please confirm my order.`;
                   className="space-y-8 text-center py-6"
                 >
                   <Logo className="justify-center scale-90 mb-4" />
-                  <div className="mx-auto w-20 h-20 bg-[#25D366]/10 rounded-3xl flex items-center justify-center text-[#25D366] relative">
+                  <div className="mx-auto w-20 h-20 bg-[#25D366]/10 border border-[#25D366]/25 rounded-3xl flex items-center justify-center text-[#25D366] relative">
                     <CheckCircle2 size={40} className="drop-shadow-[0_0_10px_rgba(37,211,102,0.4)]" />
-                    <div className="absolute inset-0 border border-[#25D366]/30 rounded-3xl animate-ping opacity-15"></div>
                   </div>
 
                   <div className="space-y-3">
@@ -1289,38 +1268,43 @@ Please confirm my order.`;
           <div className="lg:col-span-4 space-y-6">
             <div className="bg-[#151619]/40 border border-white/5 rounded-[2rem] p-6 space-y-6 sticky top-28 backdrop-blur-md">
               
-              <h3 className="text-xs font-black uppercase tracking-[0.3em] text-gray-500 text-center flex items-center justify-center gap-2">
-                <ShoppingBag size={14} /> Neural Cart Items ({cart.length})
+              <h3 className="text-xs font-black uppercase tracking-[0.25em] text-gray-400 text-center flex items-center justify-center gap-2">
+                <ShoppingBag size={14} className="text-[#00F0FF]" /> Order Summary ({cart.length})
               </h3>
 
-              <div className="space-y-4 max-h-[320px] overflow-y-auto pr-1">
+              <div className="space-y-4 max-h-[320px] overflow-y-auto pe-1">
                 {cart.map((item, idx) => (
                   <div key={item.id || idx} className="flex justify-between items-center gap-4 group">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-[#0B0B0F] border border-white/5 overflow-hidden shrink-0">
-                        <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover opacity-60" />
-                      </div>
+                      <ProductImage
+                        src={item.imageUrl}
+                        alt={item.name}
+                        role="logo"
+                        aspectRatio="w-11 h-11"
+                        paddingClassName="p-1"
+                        className="rounded-xl border border-white/10 shrink-0"
+                      />
                       <div className="space-y-0.5 min-w-0">
-                        <div className="text-[9px] font-black uppercase truncate text-white">{item.name}</div>
-                        <div className="text-[8px] font-mono text-[#00F0FF] uppercase tracking-wider">
+                        <div className="text-[10px] font-black uppercase truncate text-white">{item.name}</div>
+                        <div className="text-[9px] font-mono text-[#00F0FF] uppercase tracking-wider">
                           Qty: {item.quantity || 1} &nbsp;|&nbsp; {getVersionLabel(item)}
                         </div>
                       </div>
                     </div>
-                    <div className="text-[10px] font-mono font-black text-white shrink-0">
+                    <div className="text-[11px] font-mono font-black text-white shrink-0">
                       {formatPrice(item.price * (1 - (item.discount || 0) / 100) * (item.quantity || 1))}
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="space-y-3 pt-4 border-t border-white/5 text-[9px] font-mono uppercase tracking-[0.1em]">
-                <div className="flex justify-between text-gray-500">
+              <div className="space-y-3 pt-4 border-t border-white/5 text-[10px] font-mono uppercase tracking-[0.1em]">
+                <div className="flex justify-between text-gray-400">
                   <span>Subtotal Value</span>
                   <span>{formatPrice(total)}</span>
                 </div>
-                <div className="flex justify-between text-gray-500">
-                  <span>Friction Taxes</span>
+                <div className="flex justify-between text-gray-400">
+                  <span>Taxes & Fees</span>
                   <span className="text-[#00F0FF]">EGP 0.00</span>
                 </div>
                 <div className="flex justify-between text-xs font-sans font-black uppercase tracking-tight text-white border-t border-white/5 pt-3">

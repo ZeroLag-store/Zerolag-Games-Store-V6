@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, getDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { uploadMedia } from '../../lib/storageHelper';
+import { uploadMedia, deleteImageHelper } from '../../lib/storageHelper';
+import { SafeImage } from '../SafeImage';
 import { safeAddDoc, safeUpdateDoc, cleanFirestoreData } from '../../lib/firestoreUtils';
 
 export interface PaymentMethodEntity {
@@ -190,9 +191,9 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
     try {
       const res = await uploadMedia(file, (percent) => {
         setUploadProgress(percent);
-      });
+      }, { folder: 'misc' });
       setQrImage(res.url);
-      showToast("SUCCESS: Payment QR code artwork updated.");
+      showToast("SUCCESS: Payment QR code uploaded to Cloudflare R2.");
     } catch (err: any) {
       console.error(err);
       showToast(`ERROR: ${err?.message || err}`);
@@ -222,7 +223,11 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
 
     try {
       if (editingMethod) {
+        const previousQr = editingMethod.qrImage || '';
         await safeUpdateDoc(doc(db, 'payment_methods', editingMethod.id), payload);
+        if (previousQr && previousQr !== payload.qrImage) {
+          await deleteImageHelper(previousQr);
+        }
         showToast("SUCCESS: Payment method updated successfully.");
       } else {
         await safeAddDoc(collection(db, 'payment_methods'), {
@@ -243,8 +248,12 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
     if (!window.confirm(`Are you sure you want to permanently delete payment gateway "${methodName}"?`)) {
       return;
     }
+    const targetMethod = methods.find(m => m.id === id);
     try {
       await deleteDoc(doc(db, 'payment_methods', id));
+      if (targetMethod?.qrImage) {
+        await deleteImageHelper(targetMethod.qrImage);
+      }
       showToast("SUCCESS: Selected gateway deleted.");
     } catch (err: any) {
       console.error(err);
@@ -282,13 +291,13 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
   return (
     <div className="space-y-6">
       {/* Intro Header */}
-      <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-48 h-48 bg-[#00F0FF]/15 rounded-full blur-3xl -mr-12 -mt-12"></div>
-        <span className="px-3 py-1 bg-[#00F0FF]/15 text-[#00F0FF] text-[9px] font-black uppercase tracking-widest rounded-full border border-[#00F0FF]/10 select-none">
+      <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
+        <div className="absolute top-0 ltr:right-0 rtl:left-0 w-48 h-48 bg-[#00F0FF]/15 rounded-full blur-3xl ltr:-mr-12 rtl:-ml-12 -mt-12 pointer-events-none"></div>
+        <span className="inline-block px-3 py-1 bg-[#00F0FF]/15 text-[#00F0FF] text-[9px] font-black uppercase tracking-widest rounded-full border border-[#00F0FF]/10 select-none">
           SECURE BANKING & PAYMENT GATEWAYS
         </span>
-        <div className="flex justify-between items-start gap-4">
-          <div>
+        <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+          <div className="min-w-0">
             <h2 className="text-xl font-black uppercase tracking-tighter text-white">Dynamic Payment Channels</h2>
             <p className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider leading-relaxed max-w-2xl mt-1">
               Configure, disable, and maintain local checkout billing choices. Provide instant bank context, retail cash instructions, or IPN usernames dynamically.
@@ -296,7 +305,7 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
           </div>
           <button
             onClick={openCreate}
-            className="px-5 py-3.5 bg-[#00F0FF] hover:bg-[#00F0FF]/80 text-black text-xs font-black uppercase tracking-widest rounded-xl transition-all shadow-[0_0_15px_rgba(0,240,255,0.3)] cursor-pointer shrink-0"
+            className="w-full sm:w-auto justify-center px-5 py-3.5 bg-[#00F0FF] hover:bg-[#00F0FF]/80 text-black text-xs font-black uppercase tracking-widest rounded-xl transition-all shadow-[0_0_15px_rgba(0,240,255,0.3)] cursor-pointer shrink-0 flex items-center"
           >
             + Add Payment Method
           </button>
@@ -311,8 +320,8 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
           </p>
         </div>
       ) : methods.length === 0 ? (
-        <div className="p-16 text-center bg-[#151619] border border-dashed border-white/10 rounded-[2rem] space-y-4">
-          <CreditCard className="text-gray-650 mx-auto" size={48} />
+        <div className="p-10 sm:p-16 text-center bg-[#151619] border border-dashed border-white/10 rounded-2xl sm:rounded-[2rem] space-y-4">
+          <CreditCard className="text-gray-500 mx-auto" size={48} />
           <h3 className="text-xs font-black uppercase tracking-widest text-gray-400">
             NO EXTERNAL PAYMENT GATEWAYS DESIGNATED
           </h3>
@@ -321,26 +330,26 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
           {methods.map((method) => (
             <div 
               key={method.id} 
-              className={`p-6 bg-[#151619] border rounded-3xl transition-all relative flex flex-col justify-between gap-6 ${
+              className={`p-4 sm:p-6 bg-[#151619] border rounded-2xl sm:rounded-3xl transition-all relative flex flex-col justify-between gap-6 ${
                 method.active ? 'border-white/5 hover:border-white/10' : 'border-red-500/10 opacity-60 bg-black/40'
               }`}
             >
               <div className="space-y-4">
-                <div className="flex justify-between items-start">
-                  <div className="flex items-center gap-3">
-                    <div className="p-3 bg-white/5 rounded-2xl">
+                <div className="flex justify-between items-start gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-3 bg-white/5 rounded-2xl shrink-0">
                       {getMethodIcon(method.name)}
                     </div>
-                    <div>
-                      <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-white truncate">
                         {method.name}
                       </h4>
                       <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className={`w-1.5 h-1.5 rounded-full ${method.active ? 'bg-emerald-400' : 'bg-red-500'}`}></span>
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${method.active ? 'bg-emerald-400' : 'bg-red-500'}`}></span>
                         <span className="text-[8px] font-black uppercase tracking-wider text-gray-500">
                           {method.active ? 'ACTIVE CHECKOUT' : 'DISABLED'}
                         </span>
@@ -348,7 +357,7 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
                     </div>
                   </div>
 
-                  <div className="flex gap-1">
+                  <div className="flex gap-1 shrink-0">
                     <button
                       onClick={() => handleToggleActive(method)}
                       className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
@@ -376,17 +385,17 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
                 </div>
 
                 <div className="space-y-2 font-mono text-[10px] text-gray-400 bg-black/30 p-4 rounded-xl border border-white/5">
-                  <div className="flex justify-between border-b border-white/5 pb-2">
-                    <span className="text-gray-500">Transfer ID:</span>
-                    <span className="text-white font-bold">{method.number}</span>
+                  <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
+                    <span className="text-gray-500 shrink-0">Transfer ID:</span>
+                    <span className="text-white font-bold break-all text-end">{method.number}</span>
                   </div>
-                  <div className="flex justify-between border-b border-white/5 pb-2">
-                    <span className="text-gray-500">Display Order:</span>
+                  <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
+                    <span className="text-gray-500 shrink-0">Display Order:</span>
                     <span className="text-[#00F0FF] font-black">{method.displayOrder ?? 1}</span>
                   </div>
                   {method.accountName && (
-                    <div className="flex justify-between border-b border-white/5 pb-2">
-                      <span className="text-gray-500">Account Name:</span>
+                    <div className="flex justify-between gap-2 border-b border-white/5 pb-2">
+                      <span className="text-gray-500 shrink-0">Account Name:</span>
                       <span className="text-gray-200 font-bold max-w-[150px] truncate" title={method.accountName}>{method.accountName}</span>
                     </div>
                   )}
@@ -415,11 +424,12 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
 
       {/* Editor Modal Popup Overlay */}
       {isFormOpen && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
-          <div className="bg-[#0B0B0F] border border-white/10 rounded-[2.5rem] p-6 sm:p-8 max-w-xl w-full space-y-6 max-h-[90vh] overflow-y-auto shadow-2xl relative">
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto animate-fade-in">
+          <div className="bg-[#0B0B0F] border border-white/10 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-8 max-w-xl w-full space-y-6 max-h-[92dvh] overflow-y-auto shadow-2xl relative">
             <button
               onClick={() => setIsFormOpen(false)}
-              className="absolute top-6 right-6 p-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white rounded-xl transition-colors cursor-pointer"
+              aria-label="Close payment method modal"
+              className="absolute top-5 sm:top-6 end-4 sm:end-6 p-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white rounded-xl transition-colors cursor-pointer"
             >
               <X size={16} />
             </button>
@@ -466,7 +476,7 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
                   placeholder="E.g. Shehab Mohamed"
                   value={accountName}
                   onChange={e => setAccountName(e.target.value)}
-                  className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white placeholder-gray-650 focus:outline-none focus:border-[#00F0FF]"
+                  className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#00F0FF]"
                 />
               </div>
 
@@ -478,7 +488,7 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
                   required
                   value={instructions}
                   onChange={e => setInstructions(e.target.value)}
-                  className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white placeholder-gray-650 focus:outline-none focus:border-[#00F0FF]"
+                  className="w-full bg-[#151619] border border-white/5 rounded-xl px-4 py-3 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#00F0FF]"
                 />
               </div>
 
@@ -487,12 +497,12 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
                 <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block font-mono">QR Scan Code Graphic</span>
                 {qrImage ? (
                   <div className="relative group/qr rounded-xl border border-white/10 h-32 w-32 overflow-hidden mx-auto bg-black/40">
-                    <img src={qrImage} alt="QR Code" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
-                    <div className="absolute inset-0 bg-black/70 opacity-0 group-hover/qr:opacity-100 flex items-center justify-center transition-opacity">
+                    <SafeImage src={qrImage} alt="QR Code" className="w-full h-full object-contain" />
+                    <div className="absolute inset-0 bg-black/55 lg:bg-black/70 opacity-100 lg:opacity-0 lg:group-hover/qr:opacity-100 flex items-center justify-center transition-opacity">
                       <button
                         type="button"
                         onClick={() => setQrImage('')}
-                        className="px-2 py-0.5 bg-red-650 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
+                        className="px-2.5 py-1 bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
                       >
                         REMOVE
                       </button>
@@ -500,7 +510,7 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
                   </div>
                 ) : (
                   <div className="h-20 flex flex-col items-center justify-center bg-black/40 border border-white/5 rounded-xl text-center space-y-1">
-                    <ImageIcon className="text-gray-650" size={24} />
+                    <ImageIcon className="text-gray-500" size={24} />
                     <span className="text-[8px] text-gray-500 font-semibold uppercase">NO ACTIVE QR ATTACHMENT</span>
                   </div>
                 )}
@@ -553,7 +563,7 @@ export default function PaymentsModule({ showToast }: PaymentsModuleProps) {
               </div>
 
               {/* Submit / Cancel Buttons */}
-              <div className="flex justify-end gap-3 pt-4 border-t border-white/5">
+              <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-white/5">
                 <button
                   type="button"
                   onClick={() => setIsFormOpen(false)}

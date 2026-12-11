@@ -70,29 +70,29 @@ export default function DashboardModule({
   return (
     <div className="space-y-8">
       {/* Header Banner */}
-      <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-[#00F0FF]/10 rounded-full blur-3xl -mr-20 -mt-20"></div>
-        <div className="space-y-2 relative z-10 text-center md:text-left">
+      <div className="p-5 sm:p-8 bg-[#151619] rounded-[1.5rem] sm:rounded-[2rem] border border-white/5 relative overflow-hidden flex flex-col xl:flex-row items-center justify-between gap-6">
+        <div className="absolute top-0 end-0 w-64 h-64 bg-[#00F0FF]/10 rounded-full blur-3xl ltr:-mr-20 rtl:-ml-20 -mt-20"></div>
+        <div className="space-y-2 relative z-10 text-center xl:text-start min-w-0">
           <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#00F0FF]/10 text-[#00F0FF] rounded-full border border-[#00F0FF]/20 text-[10px] font-black uppercase tracking-widest">
             <ShieldCheck size={12} className="text-[#00F0FF]" /> ENTERPRISE CORE ONLINE
           </div>
-          <h1 className="text-3xl md:text-4xl font-black uppercase tracking-tighter text-white">
+          <h1 className="text-2xl sm:text-3xl md:text-4xl font-black uppercase tracking-tighter text-white">
             ZEROLAG <span className="text-[#00F0FF]">CONTROL CENTER</span>
           </h1>
           <p className="text-gray-400 text-xs font-semibold uppercase tracking-wider max-w-xl">
             Real-time operations management console. Track digital product allocations, customer queries, receipts, and warranties.
           </p>
         </div>
-        <div className="flex gap-4 relative z-10">
+        <div className="flex flex-wrap justify-center xl:justify-end gap-3 relative z-10 shrink-0">
           <button 
             onClick={() => onNavigateToTab('orders')}
-            className="px-6 py-3 bg-[#00F0FF] text-[#0B0B0F] rounded-xl font-black uppercase tracking-widest text-xs hover:scale-105 transition-all shadow-[0_0_20px_#00F0FF55]"
+            className="px-5 sm:px-6 py-3 bg-[#00F0FF] text-[#0B0B0F] rounded-xl font-black uppercase tracking-widest text-xs hover:scale-105 transition-all shadow-[0_0_20px_#00F0FF55]"
           >
             + Create Order
           </button>
           <button 
-            onClick={() => onNavigateToTab('inventory')}
-            className="px-6 py-3 bg-white/5 border border-white/10 text-white rounded-xl font-black uppercase tracking-widest text-xs hover:bg-white/10 transition-colors"
+            onClick={() => onNavigateToTab('game_catalog')}
+            className="px-5 sm:px-6 py-3 bg-white/5 border border-white/10 text-white rounded-xl font-black uppercase tracking-widest text-xs hover:bg-white/10 transition-colors"
           >
             View Inventory
           </button>
@@ -104,19 +104,19 @@ export default function DashboardModule({
         <h3 className="text-[10px] font-black uppercase tracking-[0.22em] text-gray-400 flex items-center gap-2">
           <TrendingUp size={12} className="text-[#00F0FF]" /> REVENUE & SETTLEMENT FLOWS
         </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {[
             { title: "Revenue Today", value: formatPrice(stats.todayRevenue), desc: "Direct sales today", icon: <DollarSign size={20} className="text-[#00F0FF]" />, color: "border-[#00F0FF]/25 shadow-[0_0_20px_rgba(0,240,255,0.05)]" },
             { title: "Revenue This Week", value: formatPrice(stats.weeklyRevenue), desc: "Last 7 days dynamic", icon: <TrendingUp size={20} className="text-[#6C5CE7]" />, color: "border-white/5" },
             { title: "Revenue This Month", value: formatPrice(stats.monthlyRevenue), desc: "Current billing cycle", icon: <DollarSign size={20} className="text-pink-400" />, color: "border-white/5" },
             { title: "Revenue This Year", value: formatPrice(stats.yearlyRevenue), desc: "Cumulative calendar roll", icon: <DollarSign size={20} className="text-[#00F0FF]" />, color: "border-white/5" },
           ].map((kpi, idx) => (
-            <div key={idx} className={`p-6 bg-[#151619] rounded-2xl border ${kpi.color} space-y-3`}>
-              <div className="flex justify-between items-center">
+            <div key={idx} className={`p-5 sm:p-6 bg-[#151619] rounded-2xl border ${kpi.color} space-y-3 min-w-0`}>
+              <div className="flex justify-between items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-gray-500">{kpi.title}</span>
-                <div className="w-8 h-8 rounded-lg bg-white/5 flex items-center justify-center">{kpi.icon}</div>
+                <div className="w-8 h-8 rounded-lg bg-white/5 flex items-center justify-center shrink-0">{kpi.icon}</div>
               </div>
-              <div className="text-2xl font-black text-white tracking-tight">{kpi.value}</div>
+              <div className="text-xl sm:text-2xl font-black text-white tracking-tight">{kpi.value}</div>
               <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">{kpi.desc}</p>
             </div>
           ))}
@@ -124,17 +124,17 @@ export default function DashboardModule({
       </div>
 
       {/* Enterprise Operational Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {[
           { title: "Orders Today", value: stats.todayOrders, desc: "Secured purchases", icon: <ShoppingCart size={20} className="text-[#00F0FF]" /> },
           { title: "Orders This Week", value: stats.weeklyOrders, desc: "Order level volume", icon: <ShoppingCart size={20} className="text-[#6C5CE7]" /> },
           { title: "Orders This Month", value: stats.monthlyOrders, desc: "Monthly activity level", icon: <ShoppingCart size={20} className="text-pink-400" /> },
           { title: "Average Order Value", value: formatPrice(stats.averageOrderValue), desc: "EGP basket density", icon: <Percent size={20} className="text-[#00F0FF]" /> },
         ].map((kpi, idx) => (
-          <div key={idx} className="p-5 bg-[#151619] rounded-2xl border border-white/5 space-y-2">
-            <div className="flex justify-between items-center">
+          <div key={idx} className="p-5 bg-[#151619] rounded-2xl border border-white/5 space-y-2 min-w-0">
+            <div className="flex justify-between items-center gap-2">
               <span className="text-[9px] font-black uppercase tracking-widest text-gray-500">{kpi.title}</span>
-              <div className="text-gray-400">{kpi.icon}</div>
+              <div className="text-gray-400 shrink-0">{kpi.icon}</div>
             </div>
             <div className="text-xl font-black text-white tracking-tight">{kpi.value}</div>
             <p className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">{kpi.desc}</p>
@@ -143,7 +143,7 @@ export default function DashboardModule({
       </div>
 
       {/* CRM segmentation & Inventory Health indicators Row */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 lg:gap-6">
         <div className="p-6 bg-[#151619] rounded-2xl border border-white/5 space-y-3">
           <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 flex items-center gap-1.5">
             <Users size={12} className="text-[#00F0FF]" /> CRM SEGMENTS BUYERS
@@ -173,7 +173,7 @@ export default function DashboardModule({
               <div className="text-2xl font-black text-yellow-400">{stats.lowStockAlertsCount}</div>
               <span className="text-[8px] font-bold uppercase text-gray-500 tracking-wider">Low Stock Classes</span>
             </div>
-            <div className="text-right">
+            <div className="text-end">
               <div className="text-2xl font-black text-green-400">{stats.inventoryHealthScore}%</div>
               <span className="text-[8px] font-bold uppercase text-gray-500 tracking-wider">Inventory Health Score</span>
             </div>
@@ -189,7 +189,7 @@ export default function DashboardModule({
               <div className="text-2xl font-black text-purple-400">{stats.activeReservationsCount}</div>
               <span className="text-[8px] font-bold uppercase text-gray-500 tracking-wider">Holds Active</span>
             </div>
-            <div className="text-right">
+            <div className="text-end">
               <div className="text-2xl font-black text-cyan-400">{stats.activeWarrantiesCount}</div>
               <span className="text-[8px] font-bold uppercase text-gray-500 tracking-wider">Coverages Monitored</span>
             </div>
@@ -203,7 +203,7 @@ export default function DashboardModule({
           <Layers size={14} className="text-[#00F0FF]" /> ACCOUNT CHANNELS & SLOTS ALLOCATIONS
         </h3>
         
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 lg:gap-6">
           {[
             { 
               name: "PS4 Primary Slots", 
@@ -280,10 +280,10 @@ export default function DashboardModule({
       </div>
 
       {/* Analytics Trend & Alerts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* SVG Revenue Chart */}
-        <div className="p-6 bg-[#151619] rounded-[1.5rem] border border-white/5 space-y-4 lg:col-span-2">
-          <div className="flex justify-between items-center">
+        <div className="p-5 sm:p-6 bg-[#151619] rounded-[1.5rem] border border-white/5 space-y-4 xl:col-span-2 min-w-0">
+          <div className="flex flex-wrap justify-between items-center gap-2">
             <h4 className="text-xs font-black uppercase tracking-widest text-gray-400">Weekly Performance Trend</h4>
             <div className="text-xs font-black text-[#00F0FF]">+12.4% vs last week</div>
           </div>
@@ -357,15 +357,15 @@ export default function DashboardModule({
             <AlertTriangle size={14} /> Critical Stock Warnings
           </h4>
           
-          <div className="space-y-3 max-h-[170px] overflow-y-auto pr-1">
+          <div className="space-y-3 max-h-[170px] overflow-y-auto pe-1">
             {lowStockAlerts.length > 0 ? (
               lowStockAlerts.map((prod, idx) => (
-                <div key={idx} className="flex justify-between items-center p-3 bg-red-500/5 rounded-xl border border-red-500/10">
-                  <div>
+                <div key={idx} className="flex justify-between items-center p-3 bg-red-500/5 rounded-xl border border-red-500/10 gap-2">
+                  <div className="min-w-0">
                     <div className="text-xs font-black uppercase text-white truncate max-w-[150px]">{prod.name}</div>
                     <div className="text-[8px] font-mono text-pink-400 capitalize">{prod.platform} • {prod.category}</div>
                   </div>
-                  <div className="px-2 py-1 bg-red-500/20 text-red-400 text-[8px] font-black uppercase tracking-widest rounded-md">
+                  <div className="px-2 py-1 bg-red-500/20 text-red-400 text-[8px] font-black uppercase tracking-widest rounded-md shrink-0">
                     Low Stock
                   </div>
                 </div>
@@ -380,9 +380,9 @@ export default function DashboardModule({
       </div>
 
       {/* Recent Activity Foot & Customers */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent Sales / Orders */}
-        <div className="p-6 bg-[#151619] rounded-[1.5rem] border border-white/5 space-y-4">
+        <div className="p-5 sm:p-6 bg-[#151619] rounded-[1.5rem] border border-white/5 space-y-4 min-w-0">
           <div className="flex justify-between items-center">
             <h4 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-2">
               <ClipboardList size={14} /> Recent Sales & Settlements
@@ -398,12 +398,12 @@ export default function DashboardModule({
           <div className="space-y-3 max-h-[300px] overflow-y-auto">
             {recentSales.length > 0 ? (
               recentSales.map((sale, idx) => (
-                <div key={idx} className="flex justify-between items-center p-3 bg-white/5 hover:bg-white/10 transition-colors rounded-xl border border-white/5">
-                  <div className="space-y-1">
-                    <div className="text-xs font-black uppercase tracking-tight text-white">{sale.customerName}</div>
+                <div key={idx} className="flex justify-between items-center p-3 bg-white/5 hover:bg-white/10 transition-colors rounded-xl border border-white/5 gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-xs font-black uppercase tracking-tight text-white truncate">{sale.customerName}</div>
                     <p className="text-[9px] font-mono text-gray-400 truncate max-w-[200px]">{sale.productName || 'Shared PSN Slot'}</p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-end shrink-0">
                     <div className="text-xs font-black text-[#00F0FF]">{formatPrice(sale.price || sale.total)}</div>
                     <div className="text-[8px] font-mono text-gray-500">{sale.orderNumber || sale.id?.slice(-8).toUpperCase()}</div>
                   </div>
@@ -416,7 +416,7 @@ export default function DashboardModule({
         </div>
 
         {/* Live Activity logs / Audits */}
-        <div className="p-6 bg-[#151619] rounded-[1.5rem] border border-white/5 space-y-4">
+        <div className="p-5 sm:p-6 bg-[#151619] rounded-[1.5rem] border border-white/5 space-y-4 min-w-0">
           <div className="flex justify-between items-center">
             <h4 className="text-xs font-black uppercase tracking-widest text-gray-400 flex items-center gap-2">
               <PackageOpen size={14} className="text-[#6C5CE7]" /> Internal Audit Trail

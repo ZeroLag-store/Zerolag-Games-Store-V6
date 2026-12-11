@@ -4,9 +4,10 @@ import {
   MapPin, Clock, Save, ShieldCheck, UploadCloud, AlertCircle, RefreshCw, CheckCircle2, History
 } from 'lucide-react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db, auth, storage } from '../../firebase';
+import { db, auth } from '../../firebase';
 import { uploadMedia, deleteImageHelper } from '../../lib/storageHelper';
-import firebaseConfig from '../../../firebase-applet-config.json';
+import { R2_PUBLIC_URL } from '../../lib/imageUtils';
+import { SafeImage } from '../SafeImage';
 import { safeSetDoc, cleanFirestoreData } from '../../lib/firestoreUtils';
 
 interface CustomizationModuleProps {
@@ -49,16 +50,9 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
 
   const [saving, setSaving] = useState(false);
 
-  // CONFIG RUNTIME AUDIT LOGS
+  // Cloudflare R2 runtime target verification
   useEffect(() => {
-    console.log("==================================================");
-    console.log("             FIREBASE STORAGE RUNTIME AUDIT");
-    console.log("==================================================");
-    console.log("projectId:      ", firebaseConfig.projectId);
-    console.log("storageBucket:  ", firebaseConfig.storageBucket);
-    console.log("authDomain:     ", firebaseConfig.authDomain);
-    console.log("Firebase Storage initialized: ", !!storage);
-    console.log("==================================================");
+    console.log("[BRANDING MODULE] Media storage configured for Cloudflare R2:", R2_PUBLIC_URL);
   }, []);
 
   // Upload & storage audit state
@@ -85,8 +79,9 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
     field: string,
     oldUrl: string
   ) => {
+    const targetFolder = type === 'banner' ? 'banners' : 'brands';
     const filename = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g, '_')}`;
-    const storagePath = `media/${filename}`;
+    const storagePath = `${targetFolder}/${filename}`;
     const collectionName = 'settings';
     
     // Validate file type and size upfront
@@ -138,7 +133,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
         return {
           ...prev,
           step: "STEP 2 UPLOAD STARTED",
-          logs: [...prev.logs, `[BRANDING AUDIT] STEP 2 UPLOAD STARTED: Initializing Cloudinary transport stream.`]
+          logs: [...prev.logs, `[BRANDING AUDIT] STEP 2 UPLOAD STARTED: Preparing multipart upload to R2 backend.`]
         };
       });
 
@@ -147,16 +142,15 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
         if (!prev) return null;
         return {
           ...prev,
-          step: "STEP 3 CLOUDINARY CONNECTED",
-          logs: [...prev.logs, `[BRANDING AUDIT] STEP 3 CLOUDINARY CONNECTED: Media endpoint endpoint resolved.`]
+          step: "STEP 3 R2 STORAGE CONNECTED",
+          logs: [...prev.logs, `[BRANDING AUDIT] STEP 3 R2 STORAGE CONNECTED: Target bucket zerolag-images (${targetFolder}/).`]
         };
       });
 
-      // Trigger our robust upload with dynamic progress updates
+      // Trigger authenticated backend upload to Cloudflare R2 with WebP optimization
       const res = await uploadMedia(file, (percent) => {
         setAuditLog(prev => {
           if (!prev) return null;
-          // Only add a log line every 20% to avoid overwhelming logs array
           const shouldAddLog = percent % 20 === 0 || percent === 100;
           const newLogs = shouldAddLog 
             ? [...prev.logs, `[BRANDING AUDIT] STEP 4 FILE UPLOADING: ${percent}% completed.` ]
@@ -167,7 +161,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
             logs: newLogs
           };
         });
-      });
+      }, { folder: targetFolder });
       const downloadUrl = res.url;
 
       // STEP 5 DOWNLOAD URL CREATED
@@ -275,7 +269,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
       setLogoUrl("");
       showToast("Branding Logo removed.");
       
-      console.log("[BRANDING SERVICE] Deleting logo file from Firebase Storage: ", oldLogo);
+      console.log("[BRANDING SERVICE] Deleting unused logo from Cloudflare R2: ", oldLogo);
       await deleteImageHelper(oldLogo);
       console.log("[BRANDING SERVICE] Logo file deletion completed.");
     } catch (err: any) {
@@ -310,7 +304,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
       setFaviconUrl("");
       showToast("Store Favicon removed.");
       
-      console.log("[BRANDING SERVICE] Deleting favicon file from Firebase Storage: ", oldFavicon);
+      console.log("[BRANDING SERVICE] Deleting unused favicon from Cloudflare R2: ", oldFavicon);
       await deleteImageHelper(oldFavicon);
       console.log("[BRANDING SERVICE] Favicon file deletion completed.");
     } catch (err: any) {
@@ -345,7 +339,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
       setHeroBannerUrl("");
       showToast("Jumbo Hero Banner removed.");
       
-      console.log("[BRANDING SERVICE] Deleting banner file from Firebase Storage: ", oldBanner);
+      console.log("[BRANDING SERVICE] Deleting unused banner from Cloudflare R2: ", oldBanner);
       await deleteImageHelper(oldBanner);
       console.log("[BRANDING SERVICE] Banner file deletion completed.");
     } catch (err: any) {
@@ -435,9 +429,9 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
   return (
     <form onSubmit={handleSave} className="space-y-6">
       {/* Introduction Card */}
-      <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-48 h-48 bg-[#6C5CE7]/10 rounded-full blur-3xl -mr-12 -mt-12"></div>
-        <span className="px-3 py-1 bg-[#6C5CE7]/15 text-indigo-400 text-[9px] font-black uppercase tracking-widest rounded-full border border-indigo-500/10">
+      <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-3 relative overflow-hidden">
+        <div className="absolute top-0 ltr:right-0 rtl:left-0 w-48 h-48 bg-[#6C5CE7]/10 rounded-full blur-3xl ltr:-mr-12 rtl:-ml-12 -mt-12 pointer-events-none"></div>
+        <span className="inline-block px-3 py-1 bg-[#6C5CE7]/15 text-indigo-400 text-[9px] font-black uppercase tracking-widest rounded-full border border-indigo-500/10">
           FRONTEND OPERATIONS POLICIES
         </span>
         <h2 className="text-xl font-black uppercase tracking-tighter text-white">Site Branding Customization</h2>
@@ -448,45 +442,46 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
 
       {/* STORAGE INTEGRITY MONITOR & AUDIT CONSOLE PANEL */}
       {auditLog && (
-        <div className="p-6 bg-[#18191D] border border-white/10 rounded-[2rem] space-y-4 shadow-[0_0_50px_rgba(0,0,0,0.6)] relative overflow-hidden">
-          <div className="absolute top-3 right-4 flex items-center gap-2">
-            <span className="text-[9px] font-black tracking-widest font-mono text-gray-500 uppercase">
-              ELAPSED: {auditLog.elapsedTime}s / 30s
-            </span>
-            <button
-              type="button"
-              onClick={() => setAuditLog(null)}
-              className="text-gray-500 hover:text-white text-xs font-bold leading-none px-2 py-1 rounded hover:bg-white/5 cursor-pointer font-mono"
-            >
-              [X] CLOSE
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2.5 pb-3 border-b border-white/5">
-            <UploadCloud className="text-[#00F0FF] animate-bounce" size={20} />
-            <div>
-              <h3 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] font-mono leading-none">
-                Storage Upload Integrity Monitor
-              </h3>
-              <p className="text-[9px] text-gray-500 font-bold uppercase tracking-wider mt-1 font-mono">
-                Currently tracking: {auditLog.fileName} ({auditLog.fileSizeStr})
-              </p>
+        <div className="p-4 sm:p-6 bg-[#18191D] border border-white/10 rounded-2xl sm:rounded-[2rem] space-y-4 shadow-[0_0_50px_rgba(0,0,0,0.6)] relative overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <UploadCloud className="text-[#00F0FF] shrink-0" size={20} />
+              <div className="min-w-0">
+                <h3 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] font-mono leading-none">
+                  Storage Upload Integrity Monitor
+                </h3>
+                <p className="text-[9px] text-gray-500 font-bold uppercase tracking-wider mt-1 font-mono truncate">
+                  Currently tracking: {auditLog.fileName} ({auditLog.fileSizeStr})
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[9px] font-black tracking-widest font-mono text-gray-500 uppercase">
+                ELAPSED: {auditLog.elapsedTime}s / 30s
+              </span>
+              <button
+                type="button"
+                onClick={() => setAuditLog(null)}
+                className="text-gray-500 hover:text-white text-xs font-bold leading-none px-2 py-1 rounded hover:bg-white/5 cursor-pointer font-mono"
+              >
+                [X] CLOSE
+              </button>
             </div>
           </div>
 
           {/* Core Configuration Verification Audit Box */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#0B0B0F] p-4 rounded-2xl border border-white/5 font-mono text-[9px] text-gray-400">
             <div>
-              <span className="text-gray-600 uppercase font-black tracking-wider block">ProjectId Verify</span>
-              <span className="text-[#00F0FF] font-semibold break-all">{firebaseConfig.projectId}</span>
+              <span className="text-gray-600 uppercase font-black tracking-wider block">Storage Provider</span>
+              <span className="text-[#00F0FF] font-semibold break-all">Cloudflare R2 (WebP)</span>
             </div>
             <div>
-              <span className="text-gray-600 uppercase font-black tracking-wider block">StorageBucket Verify</span>
-              <span className="text-[#6C5CE7] font-semibold break-all">{firebaseConfig.storageBucket || "UNDEFINED!"}</span>
+              <span className="text-gray-600 uppercase font-black tracking-wider block">R2 Public Domain</span>
+              <span className="text-[#6C5CE7] font-semibold break-all">{R2_PUBLIC_URL}</span>
             </div>
             <div>
-              <span className="text-gray-600 uppercase font-black tracking-wider block">AuthDomain Verify</span>
-              <span className="text-indigo-400 font-semibold break-all">{firebaseConfig.authDomain}</span>
+              <span className="text-gray-600 uppercase font-black tracking-wider block">Target Key Path</span>
+              <span className="text-indigo-400 font-semibold break-all">{auditLog.storagePath}</span>
             </div>
           </div>
 
@@ -533,7 +528,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
           {/* Time Limit Abort & Failure Error Console Box */}
           {(auditLog.status === 'failed' || auditLog.status === 'timeout') && (
             <div className="p-5 bg-red-950/40 border-2 border-red-500/50 rounded-2xl space-y-3.5 relative">
-              <div className="absolute top-4 right-4 animate-ping">
+              <div className="absolute top-4 end-4">
                 <AlertCircle className="text-red-500" size={18} />
               </div>
 
@@ -576,7 +571,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
               <div className="p-3 bg-red-950/20 rounded-xl flex items-center gap-3">
                 <RefreshCw size={14} className="text-red-400 shrink-0" />
                 <p className="text-[9px] text-red-300 uppercase font-semibold tracking-wide leading-normal">
-                  Troubleshooting tip: Check bucket CORS configurations and verify Storage security rule sets permission access for admin UIDs.
+                  Troubleshooting tip: Verify R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY environment variables on the Express backend and confirm admin sign-in.
                 </p>
               </div>
             </div>
@@ -615,7 +610,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Core Identity Form block */}
-        <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+        <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4 min-w-0">
           <h3 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-2">
             <Globe size={14} /> Brand Identity Options
           </h3>
@@ -659,7 +654,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
               value={trailerUrl}
               onChange={e => setTrailerUrl(e.target.value)}
               placeholder="E.g. https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-              className="w-full bg-[#0B0B0F] border border-[#00F0FF]/30 rounded-xl py-3 px-4 text-xs text-white placeholder-gray-650"
+              className="w-full bg-[#0B0B0F] border border-[#00F0FF]/30 rounded-xl py-3 px-4 text-xs text-white placeholder-gray-500"
             />
           </div>
 
@@ -674,12 +669,12 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
                 <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block mb-2">Store Logo Asset</span>
                 {logoUrl ? (
                   <div className="relative group/logo rounded border border-white/10 bg-black/40 overflow-hidden w-20 h-20 flex items-center justify-center p-1">
-                    <img src={logoUrl} alt="Store Logo" className="max-w-full max-h-full object-contain" referrerPolicy="no-referrer" />
-                    <div className="absolute inset-0 bg-black/70 opacity-0 group-hover/logo:opacity-100 flex items-center justify-center transition-opacity gap-1">
+                    <SafeImage src={logoUrl} alt="Store Logo" className="max-w-full max-h-full object-contain" />
+                    <div className="absolute inset-0 bg-black/55 lg:bg-black/70 opacity-100 lg:opacity-0 lg:group-hover/logo:opacity-100 flex items-center justify-center transition-opacity gap-1">
                       <button 
                         type="button" 
                         onClick={handleLogoRemove}
-                        className="p-1 bgColor bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
+                        className="px-2 py-1 bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
                         title="Remove Logo"
                       >
                         REMOVE
@@ -708,12 +703,12 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
                 <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block mb-2 font-mono">Favicon (16x16 / 32x32)</span>
                 {faviconUrl ? (
                   <div className="relative group/favicon rounded border border-white/10 bg-black/40 overflow-hidden w-20 h-20 flex items-center justify-center p-1">
-                    <img src={faviconUrl} alt="Store Favicon" className="max-w-full max-h-full object-contain" referrerPolicy="no-referrer" />
-                    <div className="absolute inset-0 bg-black/70 opacity-0 group-hover/favicon:opacity-100 flex items-center justify-center transition-opacity gap-1">
+                    <SafeImage src={faviconUrl} alt="Store Favicon" className="max-w-full max-h-full object-contain" />
+                    <div className="absolute inset-0 bg-black/55 lg:bg-black/70 opacity-100 lg:opacity-0 lg:group-hover/favicon:opacity-100 flex items-center justify-center transition-opacity gap-1">
                       <button 
                         type="button" 
                         onClick={handleFaviconRemove}
-                        className="p-1 bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
+                        className="px-2 py-1 bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
                         title="Remove Favicon"
                       >
                         REMOVE
@@ -742,12 +737,12 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
                 <span className="text-[9px] font-black uppercase tracking-wider text-gray-400 block mb-2 font-mono">Jumbo Hero Banner</span>
                 {heroBannerUrl ? (
                   <div className="relative group/banner rounded border border-white/10 bg-black/40 overflow-hidden w-full h-20 flex items-center justify-center">
-                    <img src={heroBannerUrl} alt="Hero Banner" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                    <div className="absolute inset-0 bg-black/70 opacity-0 group-hover/banner:opacity-100 flex items-center justify-center transition-opacity gap-1">
+                    <SafeImage src={heroBannerUrl} alt="Hero Banner" className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 bg-black/55 lg:bg-black/70 opacity-100 lg:opacity-0 lg:group-hover/banner:opacity-100 flex items-center justify-center transition-opacity gap-1">
                       <button 
                         type="button" 
                         onClick={handleBannerRemove}
-                        className="p-1 bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
+                        className="px-2 py-1 bg-red-600 rounded text-white text-[8px] font-bold tracking-tight uppercase hover:bg-red-500 cursor-pointer"
                         title="Remove Banner"
                       >
                         REMOVE
@@ -773,12 +768,12 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
         </div>
 
         {/* Dynamic Stylings & Colors */}
-        <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+        <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4 min-w-0">
           <h3 className="text-xs font-black uppercase tracking-widest text-[#6C5CE7] flex items-center gap-2">
             <Palette size={14} /> Global Color Scheme
           </h3>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-[9px] font-black uppercase text-gray-500">Primary Core Neon Color</label>
               <div className="flex gap-2">
@@ -827,12 +822,12 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Contact details & working hours */}
-        <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+        <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4 min-w-0">
           <h3 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-2">
             <Phone size={14} /> Support & Channels
           </h3>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-[9px] font-black uppercase text-gray-500">Direct Landline Phone</label>
               <input 
@@ -853,7 +848,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-[9px] font-black uppercase text-gray-500">Facebook Page URL</label>
               <input 
@@ -874,7 +869,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-[9px] font-black uppercase text-gray-500">TikTok Handle</label>
               <input 
@@ -895,7 +890,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-[9px] font-black uppercase text-gray-500">Telegram Link</label>
               <input 
@@ -930,7 +925,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
         </div>
 
         {/* Operating Coordinates */}
-        <div className="p-8 bg-[#151619] rounded-[2rem] border border-white/5 space-y-4">
+        <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2rem] border border-white/5 space-y-4 min-w-0">
           <h3 className="text-xs font-black uppercase tracking-widest text-[#00F0FF] flex items-center gap-2">
             <MapPin size={14} /> Physical Coordinate Limits
           </h3>
@@ -989,7 +984,7 @@ export default function CustomizationModule({ showToast }: CustomizationModulePr
             <button
               type="submit"
               disabled={saving}
-              className="px-8 py-3.5 bg-[#00F0FF] text-black font-black uppercase text-xs tracking-widest rounded-xl hover:scale-105 transition-all flex items-center gap-2 shadow-[0_0_20px_rgba(0,240,255,0.4)] disabled:opacity-50 cursor-pointer"
+              className="w-full sm:w-auto justify-center px-8 py-3.5 bg-[#00F0FF] text-black font-black uppercase text-xs tracking-widest rounded-xl hover:scale-105 transition-all flex items-center gap-2 shadow-[0_0_20px_rgba(0,240,255,0.4)] disabled:opacity-50 cursor-pointer"
             >
               <Save size={16} />
               {saving ? "SYNCING..." : "COMMIT GLOBAL SITE CONFIG"}

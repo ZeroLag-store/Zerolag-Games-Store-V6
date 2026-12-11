@@ -35,6 +35,12 @@ import {
   ImageValidationError,
 } from "./src/lib/r2Server";
 import { collectAllImageReferences, findR2ImageReferences } from "./src/lib/firestoreImageAudit";
+import {
+  fetchFirestoreDocRest,
+  createFirestoreDocRest,
+  patchFirestoreDocRest,
+  queryOrdersScopedRest,
+} from "./src/lib/edgeApiHandler";
 
 let geminiClient: GoogleGenAI | null = null;
 let firebaseAdminApp: App | null = null;
@@ -109,12 +115,59 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
+  // Strict CORS & Preflight middleware for /api/* (supports same-origin and split Cloudflare/Vercel deployments)
+  const extraAllowedOrigins = String(process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  if (process.env.APP_URL) {
+    extraAllowedOrigins.push(String(process.env.APP_URL).trim().replace(/\/+$/, ""));
+  }
+
+  app.use("/api", (req, res, next) => {
+    res.setHeader("X-ZeroLag-Api", "1");
+    res.setHeader("Vary", "Origin");
+
+    const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (originHeader) {
+      try {
+        const parsed = new URL(originHeader);
+        const host = parsed.hostname.toLowerCase();
+        const cleanOrigin = `${parsed.protocol}//${parsed.host}`;
+        const allowed =
+          host === "zerolaggames.com" ||
+          host === "www.zerolaggames.com" ||
+          host.endsWith(".zerolaggames.com") ||
+          host.endsWith(".pages.dev") ||
+          host.endsWith(".vercel.app") ||
+          host.endsWith(".run.app") ||
+          host === "localhost" ||
+          host === "127.0.0.1" ||
+          extraAllowedOrigins.includes(cleanOrigin);
+
+        if (allowed) {
+          res.setHeader("Access-Control-Allow-Origin", cleanOrigin);
+          res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+          res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+          res.setHeader("Access-Control-Max-Age", "86400");
+        }
+      } catch {
+        // Ignore malformed Origin headers
+      }
+    }
+
+    if (req.method === "OPTIONS") {
+      return res.status(204).end();
+    }
+    next();
+  });
+
   // Use JSON middleware for API requests
   app.use(express.json());
 
   // Health check endpoint
   app.get("/api/health", (req, res) => {
-    res.json({ status: "ok", timestamp: new Date().toISOString() });
+    res.json({ status: "ok", runtime: "express-node", timestamp: new Date().toISOString() });
   });
 
   // Short-TTL public catalog cache (invalidated immediately on order placement)
@@ -141,7 +194,7 @@ async function startServer() {
     const snap = await clientGetDocs(clientCollection(clientDb, "products"));
     const items = snap.docs
       .map((d) => ({ id: d.id, ...(d.data() as Record<string, any>) }))
-      .filter((p: any) => !p.isDeleted && !p.isHidden && !p.isArchived);
+      .filter((p: any) => !p.isDeleted && !p.isHidden && !p.isArchived && p.isPublished !== false && p.published !== false);
     catalogCache = { items, timestamp: Date.now() };
     return items;
   }
@@ -477,7 +530,10 @@ Store Policies & Info:
 
       // 1. Authenticate user via cryptographic Firebase ID token verification
       const decodedToken = await verifyUserToken(req);
-      if (!decodedToken) {
+      const rawToken = req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.substring(7).trim()
+        : "";
+      if (!decodedToken || !rawToken) {
         return res.status(401).json({ error: "Unauthorized: Valid authentication token required to place an order." });
       }
 
@@ -674,31 +730,37 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
         userEmail: customerEmail
       };
 
-      // 9. Persist verified order to Firestore
-      const docRef = await clientAddDoc(clientCollection(clientDb, "orders"), {
-        ...finalOrderData,
-        createdAt: clientServerTimestamp()
-      });
+      // 9. Persist verified order to Firestore via caller-authenticated REST (honors firestore.rules isSignedIn() + userId check)
+      const createdDoc = await createFirestoreDocRest("orders", finalOrderData, rawToken);
 
-      // 10. Decrement product inventory safely
-      for (const update of productStockUpdates) {
-        try {
-          await clientUpdateDoc(update.docRef, {
-            ...update.updatedData,
-            updatedAt: new Date().toISOString()
-          });
-        } catch (stockErr) {
-          console.warn(`Stock decrement notice for ${update.prodId}:`, stockErr);
+      // 10. Decrement product inventory when caller is an authorized admin (customers cannot mutate /products under firestore.rules)
+      const callerEmail = (decodedToken.email || "").toLowerCase();
+      const callerIsAdmin =
+        (Boolean(decodedToken.email_verified) && (callerEmail === "zerolag0000@gmail.com" || callerEmail === "osamashsgshfff@gmail.com")) ||
+        uid === "gnT4haA1tdVYDpzpDzR1TUBA37c2" ||
+        decodedToken.isAdmin === true;
+
+      if (callerIsAdmin) {
+        for (const update of productStockUpdates) {
+          try {
+            await patchFirestoreDocRest(
+              `products/${encodeURIComponent(update.prodId)}`,
+              { ...update.updatedData, updatedAt: new Date().toISOString() },
+              rawToken
+            );
+          } catch (stockErr) {
+            console.warn(`Stock decrement notice for ${update.prodId}:`, stockErr);
+          }
         }
       }
       invalidateCatalogCache();
 
-      console.log(`[ORDER CREATED] Successfully created order ${orderId} (doc: ${docRef.id}) for user ${uid}. Authoritative Total: ${authoritativeTotal} EGP`);
+      console.log(`[ORDER CREATED] Successfully created order ${orderId} (doc: ${createdDoc.id}) for user ${uid}. Authoritative Total: ${authoritativeTotal} EGP`);
 
       const responsePayload = {
         success: true,
         orderId,
-        id: docRef.id,
+        id: createdDoc.id,
         authoritativeTotal,
         status: 'Pending Payment Verification',
         message: "Order authoritatively validated and placed successfully."
@@ -722,7 +784,10 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
   app.post("/api/orders/lookup", async (req, res) => {
     try {
       const decodedToken = await verifyUserToken(req);
-      if (!decodedToken) {
+      const rawToken = req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.substring(7).trim()
+        : "";
+      if (!decodedToken || !rawToken) {
         return res.status(401).json({ error: "Unauthorized: Sign in required to look up orders" });
       }
 
@@ -734,25 +799,27 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
       const email = (decodedToken.email || "").toLowerCase();
       const uid = decodedToken.uid;
       const isSuperEmail = (Boolean(decodedToken.email_verified) && (email === "zerolag0000@gmail.com" || email === "osamashsgshfff@gmail.com")) || uid === "gnT4haA1tdVYDpzpDzR1TUBA37c2";
-      const isAdmin = isSuperEmail || (decodedToken.isAdmin === true);
+      let isAdmin = isSuperEmail || (decodedToken.isAdmin === true);
 
-      const clientDb = getClientDb();
-      // Scoped query: Non-admins can strictly ONLY query their own orders!
-      let ordersQuery;
-      if (isAdmin) {
-        ordersQuery = clientQuery(clientCollection(clientDb, "orders"), clientLimit(200));
-      } else {
-        ordersQuery = clientQuery(clientCollection(clientDb, "orders"), clientWhere("userId", "==", uid), clientLimit(50));
+      if (!isAdmin) {
+        try {
+          const adminDoc = await fetchFirestoreDocRest(`admins/${encodeURIComponent(uid)}`, rawToken);
+          if (adminDoc && typeof adminDoc.role === "string" && ["OWNER", "SUPER_ADMIN", "MANAGER", "ADMIN", "EMPLOYEE", "STAFF"].includes(adminDoc.role.toUpperCase())) {
+            isAdmin = true;
+          }
+        } catch {
+          // Not an admin
+        }
       }
 
-      const ordersSnap = await clientGetDocs(ordersQuery);
+      const orderDocs = await queryOrdersScopedRest(uid, isAdmin, rawToken);
       const cleanTerm = term.trim().toLowerCase();
       const rawDigits = term.replace(/[^\d]/g, "");
       const results: any[] = [];
 
-      ordersSnap.docs.forEach((docSnap) => {
-        const data = (docSnap.data() || {}) as any;
-        const oId = (data.orderId || data.orderNumber || docSnap.id || "").toLowerCase();
+      orderDocs.forEach((data) => {
+        const docId = String(data.id || "");
+        const oId = (data.orderId || data.orderNumber || docId || "").toLowerCase();
         const cPhone = (data.customerPhone || data.phoneNumber || "").toString().replace(/[^\d]/g, "");
         const cEmail = (data.customerEmail || data.userEmail || "").toLowerCase();
 
@@ -764,9 +831,9 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
         if (isAdmin ? (matchOrderId || matchPhone || matchEmail) : (matchOrderId || matchPhone || matchEmail || cleanTerm.length >= 3)) {
           const isDelivered = data.status === 'Delivered' || data.status === 'Completed';
           results.push({
-            id: docSnap.id,
+            id: docId,
             type: "order",
-            orderId: data.orderId || data.orderNumber || `ZLG-${docSnap.id.substring(0, 6).toUpperCase()}`,
+            orderId: data.orderId || data.orderNumber || `ZLG-${docId.substring(0, 6).toUpperCase()}`,
             orderNumber: data.orderNumber,
             productName: data.productName || data.name || "Digital Game License",
             selectedVersion: data.selectedVersion || (data.slotType ? data.slotType.replace("_", " ") : "Primary Slot"),
@@ -852,14 +919,12 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
       let isAdmin = isSuperEmail || (decodedToken.isAdmin === true) || privilegedRoles.includes(userRole.toUpperCase());
 
       // If not marked in verified custom claims, verify against protected /admins/{uid} collection
-      // (Never trust user-modifiable /users/{uid} document for administrative authority)
+      // using the caller's Firebase ID token (honors firestore.rules without requiring Admin SDK IAM)
       if (!isAdmin) {
         try {
-          const db = getAdminFirestore();
-          const adminDoc = await db.collection("admins").doc(uid).get();
-          if (adminDoc.exists) {
-            const adminData = adminDoc.data();
-            const storedRole = (adminData?.role || "").toUpperCase();
+          const adminDoc = await fetchFirestoreDocRest(`admins/${encodeURIComponent(uid)}`, token);
+          if (adminDoc && typeof adminDoc.role === "string") {
+            const storedRole = adminDoc.role.toUpperCase();
             if (privilegedRoles.includes(storedRole)) {
               isAdmin = true;
               userRole = storedRole;
@@ -1571,18 +1636,37 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
     }
   });
 
+  // Resolve compiled frontend dist directory safely whether launched from repo root or dist/
+  const resolveDistPath = (): string => {
+    const cwdDist = path.join(process.cwd(), "dist");
+    if (fs.existsSync(path.join(cwdDist, "index.html"))) {
+      return cwdDist;
+    }
+    if (typeof __dirname === "string") {
+      const siblingDist = path.resolve(__dirname, "..", "dist");
+      if (fs.existsSync(path.join(siblingDist, "index.html"))) {
+        return siblingDist;
+      }
+      if (fs.existsSync(path.join(__dirname, "index.html"))) {
+        return __dirname;
+      }
+    }
+    return cwdDist;
+  };
+  const resolvedDistPath = resolveDistPath();
+
   // Service Worker and Web Manifest middleware for dev and production
   app.use((req, res, next) => {
     if (req.path === '/sw.js') {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Service-Worker-Allowed', '/');
       res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      const swDistPath = path.join(process.cwd(), "dist", "sw.js");
+      const swDistPath = path.join(resolvedDistPath, "sw.js");
       if (fs.existsSync(swDistPath)) {
         return res.sendFile(swDistPath);
       }
     } else if (req.path.startsWith('/workbox-') && req.path.endsWith('.js')) {
-      const wbDistPath = path.join(process.cwd(), "dist", path.basename(req.path));
+      const wbDistPath = path.join(resolvedDistPath, path.basename(req.path));
       if (fs.existsSync(wbDistPath)) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
@@ -1592,7 +1676,7 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       const manifestFile = req.path === '/manifest.webmanifest' ? 'manifest.webmanifest' : 'manifest.json';
-      const manifestDistPath = path.join(process.cwd(), "dist", manifestFile);
+      const manifestDistPath = path.join(resolvedDistPath, manifestFile);
       if (fs.existsSync(manifestDistPath)) {
         return res.sendFile(manifestDistPath);
       }
@@ -1614,32 +1698,16 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
     app.use(vite.middlewares);
   } else {
     // Serve static files from the dist directory in production
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    app.use(express.static(resolvedDistPath));
     
     // Fallback to index.html for SPA routing
     app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      res.sendFile(path.join(resolvedDistPath, "index.html"));
     });
   }
 
-  // Ensure bootstrap admin record exists in /admins/
-  try {
-    const db = getAdminFirestore();
-    const ownerUid = "gnT4haA1tdVYDpzpDzR1TUBA37c2";
-    await db.collection("admins").doc(ownerUid).set({
-      uid: ownerUid,
-      email: "zerolag0000@gmail.com",
-      displayName: "ZeroLag Owner",
-      role: "OWNER",
-      accountStatus: "ACTIVE",
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-    console.log("Bootstrap owner record confirmed in /admins/");
-  } catch (bootstrapErr) {
-    console.warn("Bootstrap admin init note:", bootstrapErr);
-  }
-
+  // Owner UID ("gnT4haA1tdVYDpzpDzR1TUBA37c2") and owner emails are granted admin privileges directly in firestore.rules,
+  // avoiding unprivileged Admin SDK Firestore writes at server startup.
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });

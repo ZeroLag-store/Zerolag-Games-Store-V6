@@ -26,13 +26,15 @@ const CACHE_TTL = 60 * 1000; // 1 minute
 
 export async function getCachedProducts(): Promise<any[]> {
   const now = Date.now();
-  if (cachedProducts && now - lastCacheTime < CACHE_TTL) {
+  if (cachedProducts && cachedProducts.length > 0 && now - lastCacheTime < CACHE_TTL) {
     return cachedProducts;
   }
   try {
     const list = await apiService.getCatalogProducts();
-    cachedProducts = list;
-    lastCacheTime = now;
+    if (list.length > 0) {
+      cachedProducts = list;
+      lastCacheTime = now;
+    }
     return list;
   } catch (err) {
     console.error('Failed to load products for search cache:', err);

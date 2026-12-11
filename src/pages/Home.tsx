@@ -20,13 +20,15 @@ import {
   Layers,
   Cpu,
   Sparkles,
+  AlertTriangle,
+  RefreshCcw,
 } from 'lucide-react';
 import ProductCarousel from '../components/ProductCarousel';
 import ProductImage from '../components/ProductImage';
 import FlashSale from '../components/FlashSale';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
-import { apiService } from '../lib/apiService';
+import { apiService, CatalogLoadError } from '../lib/apiService';
 import { computeProductPriceSummary } from '../lib/productNormalizer';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../App';
@@ -39,6 +41,7 @@ export default function Home() {
   const [products, setProducts] = useState<any[]>([]);
   const [homepageSections, setHomepageSections] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<CatalogLoadError | null>(null);
   const [isTrailerOpen, setIsTrailerOpen] = useState(false);
   const [expandedFaq, setExpandedFaq] = useState<number | null>(0);
   const [currentBannerIndex, setCurrentBannerIndex] = useState(0);
@@ -112,9 +115,36 @@ export default function Home() {
     return () => unsub();
   }, []);
 
+  const fetchHomeCatalog = async (bypassDedup = false) => {
+    setLoading(true);
+    setCatalogError(null);
+    try {
+      const list = await apiService.getCatalogProducts({ bypassDedup });
+      setProducts(list);
+    } catch (err: any) {
+      console.error('Failed loading products on Home:', err);
+      const classified =
+        err instanceof CatalogLoadError
+          ? err
+          : new CatalogLoadError({
+              category: 'UNEXPECTED_ERROR',
+              code: 'home_fetch_failed',
+              message: err?.message || String(err),
+              userMessage: isAr
+                ? 'تعذر تحميل قائمة الألعاب حالياً. يرجى المحاولة مرة أخرى.'
+                : 'Unable to load store products right now. Please try again.',
+            });
+      setCatalogError(classified);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Load sanitized storefront products (never exposes numeric stock counts)
   useEffect(() => {
     let isMounted = true;
+    setLoading(true);
+    setCatalogError(null);
     apiService
       .getCatalogProducts()
       .then((list) => {
@@ -126,13 +156,25 @@ export default function Home() {
       .catch((err) => {
         console.error('Failed loading products:', err);
         if (isMounted) {
+          setCatalogError(
+            err instanceof CatalogLoadError
+              ? err
+              : new CatalogLoadError({
+                  category: 'UNEXPECTED_ERROR',
+                  code: 'home_fetch_failed',
+                  message: err?.message || String(err),
+                  userMessage: isAr
+                    ? 'تعذر تحميل قائمة الألعاب حالياً. يرجى المحاولة مرة أخرى.'
+                    : 'Unable to load store products right now. Please try again.',
+                })
+          );
           setLoading(false);
         }
       });
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [isAr]);
 
   // Cycle banners
   useEffect(() => {
@@ -528,21 +570,50 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 3. FEATURED RELEASES CAROUSEL */}
+      {/* 3. FEATURED RELEASES CAROUSEL / ERROR & EMPTY STATES */}
       <div className="zl-container">
-        <ProductCarousel
-          title={isAr ? 'الألعاب الأكثر طلباً' : 'Featured Releases'}
-          subtitle={
-            isAr
-              ? 'مجموعة مختارة من أحدث الإصدارات والعروض الجاهزة للتسليم الفوري'
-              : 'Top curated titles ready for instant digital access'
-          }
-          products={featuredProducts}
-          loading={loading}
-          viewAllLink="/shop"
-          viewAllLabel={isAr ? 'تصفح الكتالوج' : 'View All'}
-          sectionIcon={<Flame size={20} />}
-        />
+        {catalogError && !loading ? (
+          <div className="rounded-2xl border border-amber-500/25 bg-[#121316] p-6 sm:p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 mx-auto flex items-center justify-center">
+              <AlertTriangle size={22} />
+            </div>
+            <div className="space-y-1.5 max-w-lg mx-auto">
+              <h2 className="text-lg font-extrabold text-white">
+                {isAr ? 'تعذر تحميل كتالوج المتجر' : 'Unable to Load Store Catalog'}
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-400 leading-relaxed">
+                {catalogError.userMessage}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchHomeCatalog(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00F0FF] hover:bg-[#33F3FF] text-[#0B0B0F] font-bold text-xs rounded-xl transition-all cursor-pointer"
+            >
+              <RefreshCcw size={14} />
+              <span>{isAr ? 'إعادة المحاولة' : 'Retry Loading Products'}</span>
+            </button>
+          </div>
+        ) : (
+          <ProductCarousel
+            title={isAr ? 'الألعاب الأكثر طلباً' : 'Featured Releases'}
+            subtitle={
+              isAr
+                ? 'مجموعة مختارة من أحدث الإصدارات والعروض الجاهزة للتسليم الفوري'
+                : 'Top curated titles ready for instant digital access'
+            }
+            products={featuredProducts}
+            loading={loading}
+            emptyLabel={
+              isAr
+                ? 'لا توجد منتجات منشورة متاحة حالياً في المتجر.'
+                : 'No published products are currently available in the store.'
+            }
+            viewAllLink="/shop"
+            viewAllLabel={isAr ? 'تصفح الكتالوج' : 'View All'}
+            sectionIcon={<Flame size={20} />}
+          />
+        )}
       </div>
 
       {/* 4. DYNAMIC FLASH DEAL SPOTLIGHT */}

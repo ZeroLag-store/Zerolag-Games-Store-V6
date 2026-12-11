@@ -20,6 +20,7 @@ import {
   AlertTriangle,
   Maximize2,
   X,
+  RefreshCcw,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../App';
@@ -28,7 +29,7 @@ import ReviewSection from '../components/ReviewSection';
 import { ProductImage } from '../components/ProductImage';
 import ProductCarousel from '../components/ProductCarousel';
 import { normalizeProductConfig, NormalizedProductStructure, sanitizeProductForPublicCatalog } from '../lib/productNormalizer';
-import { apiService } from '../lib/apiService';
+import { apiService, CatalogLoadError } from '../lib/apiService';
 import { normalizeImageUrl } from '../lib/imageUtils';
 
 export default function ProductDetails() {
@@ -39,6 +40,8 @@ export default function ProductDetails() {
 
   const [product, setProduct] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<CatalogLoadError | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const [isAdded, setIsAdded] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [activeMediaUrl, setActiveMediaUrl] = useState<string>('');
@@ -149,6 +152,7 @@ export default function ProductDetails() {
     const fetchProduct = async () => {
       if (!id) return;
       setLoading(true);
+      setLoadError(null);
       try {
         const prodData = await apiService.getCatalogProduct(id);
         if (cancelled) return;
@@ -167,9 +171,23 @@ export default function ProductDetails() {
             if (!cancelled) setRelatedProducts([]);
           }
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error('Error fetching product:', error);
-        if (!cancelled) setProduct(null);
+        if (!cancelled) {
+          setProduct(null);
+          setLoadError(
+            error instanceof CatalogLoadError
+              ? error
+              : new CatalogLoadError({
+                  category: 'UNEXPECTED_ERROR',
+                  code: 'pdp_fetch_failed',
+                  message: error?.message || String(error),
+                  userMessage: isAr
+                    ? 'تعذر تحميل تفاصيل المنتج حالياً. يرجى المحاولة مرة أخرى.'
+                    : 'Unable to load product details right now. Please try again.',
+                })
+          );
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -179,7 +197,7 @@ export default function ProductDetails() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, retryTick, isAr]);
 
   // Keyboard close for lightbox
   useEffect(() => {
@@ -333,6 +351,36 @@ export default function ProductDetails() {
     return (
       <div className="min-h-screen bg-[#0B0B0F] flex items-center justify-center">
         <div className="w-11 h-11 border-2 border-[#00F0FF] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-[70vh] bg-[#0B0B0F] flex flex-col items-center justify-center text-white p-6 text-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 flex items-center justify-center">
+          <AlertTriangle size={22} />
+        </div>
+        <h1 className="text-2xl font-black uppercase">
+          {isAr ? 'تعذر تحميل المنتج' : 'Unable to Load Product'}
+        </h1>
+        <p className="text-sm text-gray-400 max-w-md">{loadError.userMessage}</p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => setRetryTick((c) => c + 1)}
+            className="inline-flex items-center gap-2 px-6 py-3 bg-[#00F0FF] text-[#0B0B0F] font-black rounded-xl text-xs uppercase tracking-wider cursor-pointer"
+          >
+            <RefreshCcw size={14} />
+            <span>{isAr ? 'إعادة المحاولة' : 'Try Again'}</span>
+          </button>
+          <Link
+            to="/shop"
+            className="px-6 py-3 bg-white/10 hover:bg-white/15 text-white font-bold rounded-xl text-xs uppercase tracking-wider"
+          >
+            {isAr ? 'العودة إلى المتجر' : 'Return to Store'}
+          </Link>
+        </div>
       </div>
     );
   }

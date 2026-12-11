@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import ProductCard from '../components/ProductCard';
-import { Filter, Search, X, ChevronDown, SlidersHorizontal, RotateCcw } from 'lucide-react';
+import { Filter, Search, X, ChevronDown, SlidersHorizontal, RotateCcw, AlertTriangle, RefreshCcw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../App';
 import { useLanguage } from '../contexts/LanguageContext';
 import { searchAndRankProducts } from '../lib/searchUtils';
-import { apiService } from '../lib/apiService';
+import { apiService, CatalogLoadError } from '../lib/apiService';
 import { computeProductPriceSummary } from '../lib/productNormalizer';
 
 export default function Shop() {
@@ -20,6 +20,7 @@ export default function Shop() {
   const [products, setProducts] = useState<any[]>([]);
   const [homepageSections, setHomepageSections] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<CatalogLoadError | null>(null);
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
 
   // Read URL query parameters
@@ -72,10 +73,36 @@ export default function Shop() {
     };
   }, [isMobileFilterOpen]);
 
+  const loadShopCatalog = useCallback(async (bypassDedup = false) => {
+    setLoading(true);
+    setCatalogError(null);
+    try {
+      const list = await apiService.getCatalogProducts({ bypassDedup });
+      setProducts(list);
+    } catch (err: any) {
+      console.error('Failed to load products in Shop:', err);
+      setCatalogError(
+        err instanceof CatalogLoadError
+          ? err
+          : new CatalogLoadError({
+              category: 'UNEXPECTED_ERROR',
+              code: 'shop_fetch_failed',
+              message: err?.message || String(err),
+              userMessage: isAr
+                ? 'تعذر تحميل المنتجات في المتجر حالياً. يرجى المحاولة مرة أخرى.'
+                : 'Unable to load store catalog right now. Please try again.',
+            })
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [isAr]);
+
   // Fetch sanitized storefront catalog (never exposes numeric stock counts)
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
+    setCatalogError(null);
     apiService
       .getCatalogProducts()
       .then((list) => {
@@ -87,6 +114,18 @@ export default function Shop() {
       .catch((err) => {
         console.error('Failed to load products in Shop:', err);
         if (isMounted) {
+          setCatalogError(
+            err instanceof CatalogLoadError
+              ? err
+              : new CatalogLoadError({
+                  category: 'UNEXPECTED_ERROR',
+                  code: 'shop_fetch_failed',
+                  message: err?.message || String(err),
+                  userMessage: isAr
+                    ? 'تعذر تحميل المنتجات في المتجر حالياً. يرجى المحاولة مرة أخرى.'
+                    : 'Unable to load store catalog right now. Please try again.',
+                })
+          );
           setLoading(false);
         }
       });
@@ -94,7 +133,7 @@ export default function Shop() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [isAr]);
 
   // Load homepage_sections when a section deep-link is active
   useEffect(() => {
@@ -535,6 +574,52 @@ export default function Shop() {
                   </div>
                 </div>
               ))}
+            </div>
+          ) : catalogError ? (
+            <div className="py-16 text-center bg-[#121316] rounded-2xl border border-amber-500/25 p-6 space-y-4">
+              <div className="w-14 h-14 rounded-full bg-amber-500/10 border border-amber-500/25 mx-auto flex items-center justify-center text-amber-400">
+                <AlertTriangle size={24} />
+              </div>
+              <h3 className="text-lg font-bold text-white">
+                {isAr ? 'تعذر تحميل منتجات المتجر' : 'Unable to Load Catalog'}
+              </h3>
+              <p className="text-xs sm:text-sm text-gray-400 max-w-md mx-auto">
+                {catalogError.userMessage}
+              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => loadShopCatalog(true)}
+                  className="inline-flex items-center gap-2 px-6 py-3 bg-[#00F0FF] hover:bg-[#33F3FF] text-[#0B0B0F] font-bold text-xs rounded-xl transition-all cursor-pointer"
+                >
+                  <RefreshCcw size={14} />
+                  <span>{isAr ? 'إعادة المحاولة' : 'Retry Loading Catalog'}</span>
+                </button>
+              </div>
+            </div>
+          ) : products.length === 0 ? (
+            <div className="py-16 text-center bg-[#121316] rounded-2xl border border-white/10 p-6 space-y-4">
+              <div className="w-14 h-14 rounded-full bg-white/5 mx-auto flex items-center justify-center text-gray-500">
+                <Search size={24} />
+              </div>
+              <h3 className="text-lg font-bold text-white">
+                {isAr ? 'لا توجد منتجات منشورة حالياً' : 'No Published Products Available'}
+              </h3>
+              <p className="text-xs sm:text-sm text-gray-400 max-w-md mx-auto">
+                {isAr
+                  ? 'المتجر متصل بنجاح ولكن لا توجد منتجات مفعّلة للعرض العام حالياً.'
+                  : 'The store catalog is online, but there are currently no published products visible.'}
+              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => loadShopCatalog(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-white/10 hover:bg-white/15 text-white font-bold text-xs rounded-xl transition-all cursor-pointer"
+                >
+                  <RefreshCcw size={13} />
+                  <span>{isAr ? 'تحديث' : 'Refresh'}</span>
+                </button>
+              </div>
             </div>
           ) : filteredProducts.length > 0 ? (
             <div className="product-grid">

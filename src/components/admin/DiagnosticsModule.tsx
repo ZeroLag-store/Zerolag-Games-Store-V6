@@ -9,8 +9,17 @@ import {
   deleteImageHelper,
   getStorageStatus,
   fetchImageBackupSnapshot,
+  getLastUploadDiagnostics,
+  StorageUploadError,
   type StorageStatusResponse,
+  type UploadDiagnosticInfo,
 } from '../../lib/storageHelper';
+import {
+  apiService,
+  getLastCatalogDiagnostics,
+  type CatalogDiagnosticReport,
+} from '../../lib/apiService';
+import { getApiBaseUrl } from '../../lib/apiBase';
 import { R2_PUBLIC_URL } from '../../lib/imageUtils';
 import { SafeImage } from '../SafeImage';
 import { useAuth } from '../../App';
@@ -38,6 +47,10 @@ export default function DiagnosticsModule() {
   const [r2StatusError, setR2StatusError] = useState<string>('');
   const [backupDownloading, setBackupDownloading] = useState(false);
   const [backupSummary, setBackupSummary] = useState<any>(null);
+
+  const [catalogDiag, setCatalogDiag] = useState<CatalogDiagnosticReport | null>(null);
+  const [uploadDiag, setUploadDiag] = useState<UploadDiagnosticInfo | null>(null);
+  const [apiHealthInfo, setApiHealthInfo] = useState<{ ok: boolean; detail: string } | null>(null);
 
   const [r2TestResult, setR2TestResult] = useState<{
     testStatus: 'Pending' | 'PASS' | 'FAIL';
@@ -91,6 +104,7 @@ export default function DiagnosticsModule() {
         cleanupStatus = `Probe uploaded; manual cleanup note: ${cleanupErr?.message || cleanupErr}`;
       }
 
+      setUploadDiag(getLastUploadDiagnostics());
       setR2TestResult({
         testStatus: 'PASS',
         returnedUrl: uploadRes.url,
@@ -99,12 +113,29 @@ export default function DiagnosticsModule() {
       });
     } catch (err: any) {
       const msg = err?.message || String(err);
+      const latestUpload = getLastUploadDiagnostics();
+      setUploadDiag(latestUpload);
+      const diagnosticPayload =
+        err instanceof StorageUploadError
+          ? JSON.stringify(
+              {
+                error: err.message,
+                status: err.status,
+                method: err.method,
+                endpoint: err.endpoint,
+                stage: err.stage,
+                reachedServer: err.reachedServer,
+              },
+              null,
+              2
+            )
+          : msg;
       addLog(`[R2 AUDIT] FAIL - ${msg}`);
       setR2TestResult({
         testStatus: 'FAIL',
         returnedUrl: '',
         cleanupStatus: 'Skipped (upload did not succeed)',
-        rawResponse: msg
+        rawResponse: diagnosticPayload
       });
     } finally {
       setAuditRunning(false);
@@ -164,6 +195,35 @@ export default function DiagnosticsModule() {
       addLog(`Assigned Role Resolver: ${userRole || 'CUSTOMER'}`);
 
       await refreshR2Status();
+
+      try {
+        const health = await apiService.checkHealth();
+        setApiHealthInfo({
+          ok: true,
+          detail: `OK (${health?.storageProvider || 'r2'} / env=${health?.env || 'prod'})`,
+        });
+        addLog(`OK: Backend /api/health reachable (storage=${health?.storageProvider || 'r2'})`);
+      } catch (healthErr: any) {
+        setApiHealthInfo({
+          ok: false,
+          detail: healthErr?.message || 'Backend /api/health unreachable on active origin',
+        });
+        addLog(`WARN: Backend /api/health probe -> ${healthErr?.message || healthErr}`);
+      }
+
+      try {
+        const catalogList = await apiService.getCatalogProducts();
+        const diag = getLastCatalogDiagnostics();
+        setCatalogDiag(diag);
+        addLog(
+          `OK: Public storefront catalog resolved ${catalogList.length} published products via ${diag?.source || 'unknown'}`
+        );
+      } catch (catErr: any) {
+        const diag = getLastCatalogDiagnostics();
+        setCatalogDiag(diag);
+        addLog(`ERROR: Public catalog probe failed -> ${catErr?.message || catErr}`);
+      }
+      setUploadDiag(getLastUploadDiagnostics());
     } catch (err: any) {
       setDbStatus('offline');
       addLog(`FATAL ERROR: Connection sweep failed -> ${err?.message || err}`);
@@ -411,6 +471,84 @@ export default function DiagnosticsModule() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Storefront Catalog & Production API Routing Probe */}
+      <div className="p-5 sm:p-8 bg-[#151619] rounded-2xl sm:rounded-[2.5rem] border border-white/5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-4">
+          <h3 className="text-xs font-black uppercase tracking-widest text-indigo-400 flex items-center gap-2">
+            <Wifi size={14} /> STOREFRONT CATALOG & API ROUTING PROBE
+          </h3>
+          <span className="text-[9px] font-mono text-gray-400">
+            API Origin: <strong className="text-white">{getApiBaseUrl() || 'Same-Origin (/api/*)'}</strong>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 p-3.5 bg-black/40 border border-white/5 rounded-xl">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-gray-400 font-mono">Backend /api/health</span>
+              <span className={`px-2 py-0.5 rounded text-[8px] font-black font-mono uppercase border ${
+                apiHealthInfo?.ok
+                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                  : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+              }`}>
+                {apiHealthInfo?.ok ? 'ONLINE' : 'FALLBACK MODE'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 p-3.5 bg-black/40 border border-white/5 rounded-xl">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-gray-400 font-mono">Catalog Source Resolved</span>
+              <span className={`px-2 py-0.5 rounded text-[8px] font-black font-mono uppercase border ${
+                catalogDiag?.source === 'api'
+                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                  : catalogDiag?.source === 'firestore-fallback'
+                    ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/20'
+                    : 'bg-red-500/10 text-red-400 border-red-500/20'
+              }`}>
+                {catalogDiag?.source || 'PENDING'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 p-3.5 bg-black/40 border border-white/5 rounded-xl">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-gray-400 font-mono">Public Catalog Docs</span>
+              <span className="text-[9px] font-mono font-bold text-white">
+                {catalogDiag ? `${catalogDiag.publishedCount} visible / ${catalogDiag.returnedDocCount} total (${catalogDiag.excludedCount} hidden)` : 'N/A'}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 p-3.5 bg-black/40 border border-white/5 rounded-xl">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-gray-400 font-mono">Firebase Project</span>
+              <span className="text-[9px] font-mono font-bold text-gray-300 truncate max-w-[180px]">
+                {catalogDiag?.projectId || 'gen-lang-client-0771735930'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 p-3.5 bg-black/40 border border-white/5 rounded-xl">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-gray-400 font-mono">Firestore Database ID</span>
+              <span className="text-[9px] font-mono font-bold text-gray-300 truncate max-w-[180px]">
+                {catalogDiag?.databaseId || '(default)'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 p-3.5 bg-black/40 border border-white/5 rounded-xl">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-gray-400 font-mono">Last Upload Trace</span>
+              <span className="text-[9px] font-mono font-bold text-gray-300 truncate max-w-[200px]">
+                {uploadDiag
+                  ? `${uploadDiag.method} HTTP ${uploadDiag.status} (${uploadDiag.stage})`
+                  : 'No upload executed this session'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {apiHealthInfo && !apiHealthInfo.ok && (
+          <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-[9px] font-mono text-amber-300 leading-relaxed">
+            API Routing Note: {apiHealthInfo.detail}. Public catalog browsing still works via Firestore Direct Fallback, while Admin R2 uploads require /api/* serverless functions (Cloudflare Pages Functions / Vercel API) or Express server.ts behind Cloudflare.
+          </div>
+        )}
       </div>
 
       {/* Live System Logs Console */}

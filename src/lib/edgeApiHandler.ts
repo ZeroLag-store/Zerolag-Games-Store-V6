@@ -781,7 +781,7 @@ async function handleImageUpload(
   }
 
   const fileEntry = formData.get('file');
-  if (!fileEntry || typeof fileEntry === 'string') {
+  if (!fileEntry || typeof fileEntry === 'string' || typeof (fileEntry as any).arrayBuffer !== 'function') {
     return jsonResponse(request, env, 400, {
       error: "No image file provided. Use multipart field name 'file'.",
     });
@@ -840,16 +840,22 @@ async function handleImageUpload(
 
   const binding = getR2BucketBinding(env);
   if (binding) {
-    await binding.put(key, finalBytes, {
-      httpMetadata: {
-        contentType: finalMime,
-        cacheControl: 'public, max-age=31536000, immutable',
-      },
-    });
-    const headCheck = await binding.head(key);
-    if (!headCheck) {
-      return jsonResponse(request, env, 500, {
-        error: 'Upload verification failed: Object not confirmed in R2 bucket.',
+    try {
+      await binding.put(key, finalBytes, {
+        httpMetadata: {
+          contentType: finalMime,
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+      });
+      const headCheck = await binding.head(key);
+      if (!headCheck) {
+        return jsonResponse(request, env, 500, {
+          error: 'Upload verification failed: Object not confirmed in R2 bucket.',
+        });
+      }
+    } catch (r2Err: any) {
+      return jsonResponse(request, env, 502, {
+        error: `Cloudflare R2 binding upload failed: ${r2Err?.message || String(r2Err)}`,
       });
     }
   } else {
@@ -1227,7 +1233,16 @@ export async function handleEdgeApiRequest(
   }
 
   // Admin R2 Safe Image Deletion: POST or DELETE /api/admin/storage/delete
-  if (pathname === '/api/admin/storage/delete' && (method === 'POST' || method === 'DELETE')) {
+  if (pathname === '/api/admin/storage/delete') {
+    if (method !== 'POST' && method !== 'DELETE') {
+      return jsonResponse(
+        request,
+        env,
+        405,
+        { error: `Method ${rawMethod} not allowed on /api/admin/storage/delete. Use POST or DELETE.` },
+        { Allow: 'POST, DELETE, OPTIONS' }
+      );
+    }
     const adminCheck = await verifyAdminEdge(request);
     if ('error' in adminCheck) {
       return jsonResponse(request, env, adminCheck.status, { error: adminCheck.error });
@@ -1344,7 +1359,16 @@ export async function handleEdgeApiRequest(
   }
 
   // Server-Authoritative Order Creation: POST /api/orders
-  if (pathname === '/api/orders' && method === 'POST') {
+  if (pathname === '/api/orders') {
+    if (method !== 'POST') {
+      return jsonResponse(
+        request,
+        env,
+        405,
+        { error: `Method ${rawMethod} not allowed on /api/orders. Use POST.` },
+        { Allow: 'POST, OPTIONS' }
+      );
+    }
     try {
       const decodedToken = await extractVerifiedUser(request);
       if (!decodedToken) {
@@ -1583,7 +1607,16 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
   }
 
   // Order Lookup: POST /api/orders/lookup
-  if (pathname === '/api/orders/lookup' && method === 'POST') {
+  if (pathname === '/api/orders/lookup') {
+    if (method !== 'POST') {
+      return jsonResponse(
+        request,
+        env,
+        405,
+        { error: `Method ${rawMethod} not allowed on /api/orders/lookup. Use POST.` },
+        { Allow: 'POST, OPTIONS' }
+      );
+    }
     try {
       const decodedToken = await extractVerifiedUser(request);
       if (!decodedToken) {
@@ -1670,7 +1703,16 @@ THANK YOU FOR SHOPPING AT ZEROLAG!
   }
 
   // Order Notification Dispatch: POST /api/orders/notify
-  if (pathname === '/api/orders/notify' && method === 'POST') {
+  if (pathname === '/api/orders/notify') {
+    if (method !== 'POST') {
+      return jsonResponse(
+        request,
+        env,
+        405,
+        { error: `Method ${rawMethod} not allowed on /api/orders/notify. Use POST.` },
+        { Allow: 'POST, OPTIONS' }
+      );
+    }
     const decodedToken = await extractVerifiedUser(request);
     if (!decodedToken) {
       return jsonResponse(request, env, 401, {
@@ -1885,4 +1927,20 @@ Payments: InstaPay, Vodafone Cash, Fawry, and Telda. Delivery: Instant digital d
   return jsonResponse(request, env, 404, {
     error: `API endpoint ${rawMethod} ${pathname} not found on Cloudflare Pages Functions.`,
   });
+}
+
+export async function runEdgePagesFunction(context: {
+  request: Request;
+  env?: EdgeEnv;
+}): Promise<Response> {
+  const safeEnv: EdgeEnv = context?.env || {};
+  try {
+    return await handleEdgeApiRequest(context.request, safeEnv);
+  } catch (err: any) {
+    console.error('[PAGES FUNCTION ERROR]', err?.message || err);
+    return jsonResponse(context.request, safeEnv, 500, {
+      error: 'Internal error in Cloudflare Pages Function.',
+      details: err?.message || String(err),
+    });
+  }
 }

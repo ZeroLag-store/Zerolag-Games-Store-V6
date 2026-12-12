@@ -63,7 +63,7 @@ export default defineConfig(({mode}) => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
           globIgnores: ['**/node_modules/**', '**/server.cjs', '**/server.cjs.map'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/__/, /\.[^/]+$/],
+          navigateFallbackDenylist: [/^\/api(\/|$)/, /^\/__/, /\.[^/]+$/],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,

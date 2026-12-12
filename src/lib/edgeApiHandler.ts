@@ -1,12 +1,11 @@
 /**
  * Universal Web-Standard API Handler for ZeroLag Games Store.
- * Runs identically in Cloudflare Pages Functions (/functions/api/[[path]].ts),
- * Cloudflare Workers, and Vercel Serverless Functions (/api/[...path].ts).
+ * Runs in Cloudflare Workers (src/worker.ts + wrangler.jsonc) as well as Node/Edge adapters.
  *
  * Uses Web Crypto API (crypto.subtle) for:
  * - Cryptographic Firebase ID token verification (JWKS RS256)
  * - AWS Signature v4 signing for Cloudflare R2 S3 API (or native R2Bucket binding)
- * Zero Node-only dependencies so it bundles cleanly for Edge/Worker isolates.
+ * Zero Node-only dependencies so it bundles cleanly for Cloudflare Workers.
  */
 
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -96,6 +95,7 @@ function resolveAllowedOrigin(request: Request, env: EdgeEnv): string | null {
       host === 'zerolaggames.com' ||
       host === 'www.zerolaggames.com' ||
       host.endsWith('.zerolaggames.com') ||
+      host.endsWith('.workers.dev') ||
       host.endsWith('.pages.dev') ||
       host.endsWith('.vercel.app') ||
       host.endsWith('.run.app') ||
@@ -971,7 +971,7 @@ export async function handleEdgeApiRequest(
     const statusSnapshot = getR2StatusSnapshot(env);
     return jsonResponse(request, env, 200, {
       status: 'ok',
-      runtime: options?.optimizeImage ? 'node-serverless' : 'cloudflare-pages-function',
+      runtime: options?.optimizeImage ? 'node-serverless' : 'cloudflare-worker',
       storageProvider: 'r2',
       r2Configured: statusSnapshot.configured,
       r2Mode: statusSnapshot.mode,
@@ -1925,21 +1925,21 @@ Payments: InstaPay, Vodafone Cash, Fawry, and Telda. Delivery: Instant digital d
   }
 
   return jsonResponse(request, env, 404, {
-    error: `API endpoint ${rawMethod} ${pathname} not found on Cloudflare Pages Functions.`,
+    error: `API endpoint ${rawMethod} ${pathname} not found on Cloudflare Worker.`,
   });
 }
 
-export async function runEdgePagesFunction(context: {
-  request: Request;
-  env?: EdgeEnv;
-}): Promise<Response> {
-  const safeEnv: EdgeEnv = context?.env || {};
+export async function runEdgeWorkerFetch(
+  request: Request,
+  env?: EdgeEnv
+): Promise<Response> {
+  const safeEnv: EdgeEnv = env || {};
   try {
-    return await handleEdgeApiRequest(context.request, safeEnv);
+    return await handleEdgeApiRequest(request, safeEnv);
   } catch (err: any) {
-    console.error('[PAGES FUNCTION ERROR]', err?.message || err);
-    return jsonResponse(context.request, safeEnv, 500, {
-      error: 'Internal error in Cloudflare Pages Function.',
+    console.error('[CLOUDFLARE WORKER API ERROR]', err?.message || err);
+    return jsonResponse(request, safeEnv, 500, {
+      error: 'Internal error in Cloudflare Worker API.',
       details: err?.message || String(err),
     });
   }
